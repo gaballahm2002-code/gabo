@@ -1,0 +1,171 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#112b39">
+<title>حسابي | MG Fleet</title>
+<style>
+  :root{--bg:#f2f5f8;--card:#fff;--ink:#172a3a;--muted:#5f6f7e;--line:#e0e6ec;--green:#087e76;--nav:#112b39;--red:#b84242}
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.7 Tahoma,Arial,sans-serif}
+  header{background:var(--nav);color:#fff;padding:16px 18px 64px}
+  .top{display:flex;align-items:center;justify-content:space-between;gap:10px;max-width:900px;margin:auto}
+  .brand{display:flex;align-items:center;gap:10px;font-weight:bold}
+  .brand img{width:38px;height:38px;border-radius:9px;object-fit:contain;background:#fff}
+  .brand small{display:block;font-weight:normal;color:#b9ced6;font-size:13px}
+  header button{background:#ffffff1f;color:#fff;border:0;border-radius:9px;padding:9px 13px;font:inherit;font-size:14px;cursor:pointer}
+  .hello{max-width:900px;margin:16px auto 0;font-size:21px;font-weight:bold}
+  main{max-width:900px;margin:-48px auto 30px;padding:0 14px}
+  .cards{display:grid;grid-template-columns:repeat(3,1fr);gap:12px}
+  .card{background:var(--card);border-radius:16px;padding:16px;box-shadow:0 4px 16px #102b3912;border:1px solid var(--line)}
+  .card label{display:block;color:var(--muted);font-size:14px}
+  .card .v{font-size:25px;font-weight:bold;margin-top:4px;font-variant-numeric:tabular-nums}
+  .card .v small{font-size:15px;font-weight:normal}
+  .net.pos .v{color:var(--green)} .net.neg .v{color:var(--red)}
+  .hint{color:var(--muted);font-size:13px;margin-top:6px}
+  section{background:var(--card);border-radius:16px;padding:16px;margin-top:14px;border:1px solid var(--line)}
+  h2{font-size:18px;margin:0 0 12px}
+  .filters{display:flex;gap:10px;flex-wrap:wrap;align-items:end}
+  .filters label{flex:1;min-width:130px;font-size:14px;color:var(--muted)}
+  .filters input,.filters select{display:block;width:100%;margin-top:5px;padding:11px;border:1px solid #cdd7df;border-radius:9px;font:inherit;background:#fff}
+  .item{border-bottom:1px solid var(--line);padding:12px 2px;display:grid;grid-template-columns:1fr auto;gap:4px 12px}
+  .item:last-child{border-bottom:0}
+  .item .d{font-weight:bold}
+  .item .s{color:var(--muted);font-size:14px}
+  .item .a{text-align:left;font-weight:bold;font-variant-numeric:tabular-nums;white-space:nowrap}
+  .plus{color:var(--green)} .minus{color:var(--red)}
+  .grid2{display:grid;grid-template-columns:1fr 1fr;gap:6px 14px;font-size:14px;color:var(--muted);grid-column:1/-1}
+  .grid2 b{color:var(--ink)}
+  .empty{color:var(--muted);text-align:center;padding:24px}
+  .tabs{display:flex;gap:8px;margin:16px 0 0}
+  .tabs button{flex:1;padding:12px;border-radius:11px;border:1px solid var(--line);background:#fff;font:inherit;font-weight:bold;color:var(--muted);cursor:pointer}
+  .tabs button.on{background:var(--green);border-color:var(--green);color:#fff}
+  .err{background:#fff0f0;color:var(--red);padding:14px;border-radius:12px;margin-top:14px}
+  .upd{color:var(--muted);font-size:13px;text-align:center;margin-top:16px}
+  @media(max-width:640px){
+    .cards{grid-template-columns:1fr 1fr;gap:10px}
+    .cards .card:first-child{grid-column:1/-1}
+    .card{padding:13px}
+    .card .v{font-size:22px}
+    .hint{font-size:12px}
+    .hello{font-size:19px}
+  }
+</style>
+</head>
+<body>
+<header>
+  <div class="top">
+    <div class="brand"><img id="logo" alt="" hidden><div><span id="company">MG Fleet</span><small>حسابي</small></div></div>
+    <button id="logout">خروج</button>
+  </div>
+  <div class="hello" id="hello">جارٍ التحميل…</div>
+</header>
+<main>
+  <div class="cards">
+    <div class="card"><label>مستحقاتك</label><div class="v" id="due">—</div><div class="hint">نصيبك من الورديات بعد السلف والخصومات</div></div>
+    <div class="card"><label>عهدة معاك</label><div class="v" id="custody">—</div><div class="hint">كاش وفيزا لسه ما اتوردوش للشركة</div></div>
+    <div class="card net" id="netCard"><label>الصافي</label><div class="v" id="net">—</div><div class="hint">المستحقات ناقص العهدة</div></div>
+  </div>
+  <div id="error"></div>
+
+  <section>
+    <div class="filters">
+      <label>من<input type="date" id="from"></label>
+      <label>إلى<input type="date" id="to"></label>
+    </div>
+    <div class="tabs"><button id="tabShifts" class="on">الورديات</button><button id="tabLedger">كشف الحساب</button></div>
+  </section>
+
+  <section id="shiftsBox"><h2>ورديتك</h2><div id="shifts"></div></section>
+  <section id="ledgerBox" hidden><h2>كشف الحساب</h2><div id="ledger"></div></section>
+  <div class="upd" id="updated"></div>
+</main>
+<script src="cloud.js"></script>
+<script>
+(async function () {
+  const $ = id => document.getElementById(id), C = window.MGCloud;
+  if (!C.getSession()) return location.replace('login.html');
+  $('logout').onclick = () => C.logout('تم تسجيل الخروج');
+  const h = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  const fmt = n => Number(n || 0).toLocaleString('en-US', { maximumFractionDigits: 2 });
+  const round = n => Math.round((n + Number.EPSILON) * 100) / 100;
+  const pad = n => String(n).padStart(2, '0');
+  const iso = d => d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate());
+  const now = new Date();
+  $('from').value = iso(new Date(now.getFullYear(), now.getMonth(), 1));
+  $('to').value = iso(now);
+
+  let shifts = [], cars = {}, statement = null;
+  try {
+    const [state, carList, st] = await Promise.all([
+      C.rpc('load_state'), C.rpc('driver_cars'),
+      C.request('GET', '/rest/v1/driver_statements?select=rows,totals,computed_at'),
+    ]);
+    if (!state.me) return C.logout('هذا الحساب غير مفعّل؛ تواصل مع الشركة');
+    if (state.me.role !== 'driver') return location.replace('./');
+    const ps = state.publicSettings || {};
+    $('company').textContent = ps.systemName || ps.name || 'MG Fleet';
+    if (ps.systemImage && /^data:image\//.test(ps.systemImage)) { $('logo').src = ps.systemImage; $('logo').hidden = false; }
+    const me = state.records.find(r => r.kind === 'drivers');
+    $('hello').textContent = 'أهلًا ' + ((me && me.data.name) || state.me.name || '') ;
+    shifts = state.records.filter(r => r.kind === 'shifts').map(r => r.data);
+    for (const c of carList) cars[c.id] = (c.plate || '') + (c.name ? ' • ' + c.name : '');
+    statement = st[0] || null;
+  } catch (e) {
+    $('hello').textContent = 'تعذر التحميل';
+    $('error').innerHTML = '<div class="err">' + h(e.message) + '</div>';
+    return;
+  }
+
+  if (statement) {
+    const t = statement.totals || {};
+    $('due').innerHTML = fmt(t.due) + ' <small>ج</small>';
+    $('custody').innerHTML = fmt(t.custody) + ' <small>ج</small>';
+    $('net').innerHTML = fmt(Math.abs(t.net)) + ' <small>ج ' + (t.net < 0 ? 'عليك' : 'ليك') + '</small>';
+    $('netCard').classList.add(t.net < 0 ? 'neg' : 'pos');
+    $('updated').textContent = 'آخر تحديث للحساب: ' + new Date(statement.computed_at).toLocaleString('en-GB');
+  } else {
+    $('updated').textContent = 'الحساب لسه ما اتحسبش؛ هيظهر بعد أول تسجيل من الشركة.';
+  }
+
+  // same formula as the main app's calc()
+  function calc(s) {
+    const n = k => Number(s[k] || 0);
+    const misc = (s.miscItems || []).reduce((t, x) => t + Number(x.amount || 0), 0);
+    const costs = n('expense') + n('fuel'), net = n('cash') + n('card') - costs;
+    const share = round(net * n('rate') / 100);
+    return { costs, net, share, misc };
+  }
+  const slot = s => s === 'صباحية' ? 'صباحية' : s === 'مسائية' ? 'مسائية' : (s || '');
+
+  function draw() {
+    const from = $('from').value || '0000-01-01', to = $('to').value || '9999-12-31';
+    const ss = shifts.filter(s => s.date >= from && s.date <= to).sort((a, b) => b.date.localeCompare(a.date));
+    $('shifts').innerHTML = ss.length ? ss.map(s => {
+      const c = calc(s);
+      return `<div class="item"><div><div class="d">${h(s.date)} · ${h(slot(s.slot))}</div><div class="s">${h(cars[s.car] || '')}</div></div>
+        <div class="a plus">${fmt(c.share)} ج<div class="s" style="font-weight:normal">نصيبك</div></div>
+        <div class="grid2"><span>الإيراد: <b>${fmt(Number(s.cash || 0) + Number(s.card || 0))}</b></span><span>منها فيزا: <b>${fmt(s.card)}</b></span>
+        <span>بنزين: <b>${fmt(s.fuel)}</b></span><span>مصاريف: <b>${fmt(s.expense)}</b></span>
+        <span>الصافي: <b>${fmt(c.net)}</b></span><span>اتورد: <b>${fmt(s.remit)}</b></span></div></div>`;
+    }).join('') : '<div class="empty">مفيش ورديات في الفترة دي</div>';
+
+    const rows = ((statement && statement.rows) || []).filter(r => r.date >= from && r.date <= to)
+      .sort((a, b) => b.date.localeCompare(a.date));
+    $('ledger').innerHTML = rows.length ? rows.map(r => {
+      const parts = [];
+      if (r.credit) parts.push(`<span class="plus">+${fmt(r.credit)} ليك</span>`);
+      if (r.debit) parts.push(`<span class="minus">−${fmt(r.debit)} عليك</span>`);
+      if (r.custody) parts.push(`<span class="s">عهدة ${r.custody > 0 ? '+' : '−'}${fmt(Math.abs(r.custody))}</span>`);
+      return `<div class="item"><div><div class="d">${h(r.description)}</div><div class="s">${h(r.date)}</div></div><div class="a">${parts.join('<br>') || '—'}</div></div>`;
+    }).join('') : '<div class="empty">مفيش حركات في الفترة دي</div>';
+  }
+  $('from').onchange = $('to').onchange = draw;
+  $('tabShifts').onclick = () => { $('tabShifts').classList.add('on'); $('tabLedger').classList.remove('on'); $('shiftsBox').hidden = false; $('ledgerBox').hidden = true; };
+  $('tabLedger').onclick = () => { $('tabLedger').classList.add('on'); $('tabShifts').classList.remove('on'); $('shiftsBox').hidden = true; $('ledgerBox').hidden = false; };
+  draw();
+})();
+</script>
+</body>
+</html>

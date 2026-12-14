@@ -1,0 +1,128 @@
+/* MG Fleet Cloud — shared client: sign-in session, Supabase calls, desktop-API bridge.
+ * Loaded before the app. Defines window.MGCloud and (on the staff app) window.mgDesktop,
+ * so the existing app saves to the cloud instead of the Windows database. */
+(function () {
+  'use strict';
+  const CFG = {
+    url: 'https://clmvcjkhorloskgtjzet.supabase.co',
+    key: 'sb_publishable_hNzb8Ae-rElqiZxlBcf7GQ_FKM3Hgtq',
+  };
+  const SKEY = 'mgCloudSession';
+  const now = () => Math.floor(Date.now() / 1000);
+
+  // ---------------- session ----------------
+  function getSession() {
+    try { return JSON.parse(localStorage.getItem(SKEY)); } catch { return null; }
+  }
+  function setSession(s) {
+    if (!s) return localStorage.removeItem(SKEY);
+    localStorage.setItem(SKEY, JSON.stringify({
+      access_token: s.access_token,
+      refresh_token: s.refresh_token,
+      expires_at: Number(s.expires_at) || now() + Number(s.expires_in || 3600),
+      email: (s.user && s.user.email) || s.email || '',
+    }));
+  }
+  function logout(message) {
+    const s = getSession();
+    setSession(null);
+    if (s) {
+      try {
+        fetch(CFG.url + '/auth/v1/logout', { method: 'POST', keepalive: true,
+          headers: { apikey: CFG.key, Authorization: 'Bearer ' + s.access_token } }).catch(() => {});
+      } catch {}
+    }
+    location.replace('login.html' + (message ? '#msg=' + encodeURIComponent(message) : ''));
+  }
+
+  // ---------------- HTTP ----------------
+  function headers(token, extra) {
+    return Object.assign({ apikey: CFG.key, 'Content-Type': 'application/json',
+      Authorization: 'Bearer ' + (token || CFG.key) }, extra || {});
+  }
+  function errorText(status, text) {
+    try {
+      const j = JSON.parse(text);
+      return j.message || j.msg || j.error_description || j.error || ('HTTP ' + status);
+    } catch { return text || ('HTTP ' + status); }
+  }
+  // synchronous request: the app's save path is synchronous (it was IPC sendSync on Windows)
+  function requestSync(method, path, body, extraHeaders) {
+    const token = ensureTokenSync();
+    const x = new XMLHttpRequest();
+    x.open(method, CFG.url + path, false);
+    const h = headers(token, extraHeaders);
+    for (const k in h) x.setRequestHeader(k, h[k]);
+    x.send(body === undefined ? null : JSON.stringify(body));
+    if (x.status === 401) { logout('انتهت الجلسة؛ سجّل الدخول مرة أخرى'); throw Error('انتهت الجلسة'); }
+    if (x.status < 200 || x.status >= 300) throw Error(errorText(x.status, x.responseText));
+    return x.responseText ? JSON.parse(x.responseText) : null;
+  }
+  async function request(method, path, body, extraHeaders) {
+    const token = await ensureToken();
+    const r = await fetch(CFG.url + path, { method, headers: headers(token, extraHeaders),
+      body: body === undefined ? undefined : JSON.stringify(body) });
+    const text = await r.text();
+    if (r.status === 401) { logout('انتهت الجلسة؛ سجّل الدخول مرة أخرى'); throw Error('انتهت الجلسة'); }
+    if (!r.ok) throw Error(errorText(r.status, text));
+    return text ? JSON.parse(text) : null;
+  }
+
+  // ---------------- auth ----------------
+  function refreshBody(s) { return JSON.stringify({ refresh_token: s.refresh_token }); }
+  function ensureTokenSync() {
+    const s = getSession();
+    if (!s) { logout(); throw Error('سجّل الدخول'); }
+    if (s.expires_at - now() > 90) return s.access_token;
+    const x = new XMLHttpRequest();
+    x.open('POST', CFG.url + '/auth/v1/token?grant_type=refresh_token', false);
+    x.setRequestHeader('apikey', CFG.key);
+    x.setRequestHeader('Content-Type', 'application/json');
+    x.send(refreshBody(s));
+    if (x.status !== 200) { logout('انتهت الجلسة؛ سجّل الدخول مرة أخرى'); throw Error('انتهت الجلسة'); }
+    setSession(JSON.parse(x.responseText));
+    return getSession().access_token;
+  }
+  let refreshing = null;
+  async function ensureToken() {
+    const s = getSession();
+    if (!s) { logout(); throw Error('سجّل الدخول'); }
+    if (s.expires_at - now() > 90) return s.access_token;
+    refreshing = refreshing || fetch(CFG.url + '/auth/v1/token?grant_type=refresh_token', {
+      method: 'POST', headers: { apikey: CFG.key, 'Content-Type': 'application/json' }, body: refreshBody(s),
+    }).then(async r => {
+      if (!r.ok) { logout('انتهت الجلسة؛ سجّل الدخول مرة أخرى'); throw Error('انتهت الجلسة'); }
+      setSession(await r.json());
+    }).finally(() => { refreshing = null; });
+    await refreshing;
+    return getSession().access_token;
+  }
+  async function signIn(email, password) {
+    const r = await fetch(CFG.url + '/auth/v1/token?grant_type=password', {
+      method: 'POST', headers: { apikey: CFG.key, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email: email.trim().toLowerCase(), password }),
+    });
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok) {
+      if (/invalid/i.test(j.error_description || j.msg || '')) throw Error('الإيميل أو كلمة المرور غير صحيحة');
+      throw Error(j.error_description || j.msg || 'تعذر تسجيل الدخول');
+    }
+    setSession(j);
+  }
+  async function sendReset(email) {
+    const r = await fetch(CFG.url + '/auth/v1/recover?redirect_to=' + encodeURIComponent(location.origin + '/login.html'), {
+      method: 'POST', headers: { apikey: CFG.key, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email: email.trim().toLowerCase() }),
+    });
+    if (!r.ok) throw Error(errorText(r.status, await r.text()));
+  }
+  async function setPassword(password) {
+    await request('PUT', '/auth/v1/user', { password });
+  }
+  // keep the token fresh while a page is open
+  setInterval(() => { if (getSession()) ensureToken().catch(() => {}); }, 4 * 60 * 1000);
+
+  window.MGCloud = { CFG, token: ensureToken, getSession, setSession, logout, requestSync, request, signIn, sendReset, setPassword,
+    rpc: (name, args) => request('POST', '/rest/v1/rpc/' + name, args || {}),
+    rpcSync: (name, args) => requestSync('POST', '/rest/v1/rpc/' + name, args || {}) };
+})();

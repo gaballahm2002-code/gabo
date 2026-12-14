@@ -1,0 +1,100 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#112b39">
+<title>تسجيل الدخول | MG Fleet</title>
+<style>
+  :root{--ink:#172a3a;--muted:#5f6f7e;--green:#087e76;--nav:#112b39;--red:#b84242;--line:#d6dee5}
+  *{box-sizing:border-box}
+  body{margin:0;min-height:100vh;display:grid;place-items:center;background:linear-gradient(160deg,#112b39 0%,#1d4a57 55%,#087e76 100%);font:16px/1.7 Tahoma,Arial,sans-serif;color:var(--ink);padding:18px}
+  .card{width:100%;max-width:420px;background:#fff;border-radius:18px;padding:30px 26px;box-shadow:0 18px 50px #0004}
+  .logo{display:inline-grid;place-items:center;width:54px;height:54px;border-radius:14px;background:var(--nav);color:#fff;font-weight:bold;font-size:20px;letter-spacing:1px}
+  h1{font-size:22px;margin:16px 0 4px}
+  p{margin:0 0 18px;color:var(--muted);font-size:15px}
+  label{display:block;font-size:15px;margin:0 0 14px;font-weight:bold}
+  input{display:block;width:100%;margin-top:7px;padding:14px;border:1px solid var(--line);border-radius:10px;font:inherit;font-size:17px;background:#fff;color:var(--ink)}
+  input:focus{outline:3px solid #46b5a355;border-color:var(--green)}
+  input[type=email]{direction:ltr;text-align:left}
+  button{width:100%;padding:14px;border:0;border-radius:10px;background:var(--green);color:#fff;font:inherit;font-size:17px;font-weight:bold;cursor:pointer;margin-top:6px}
+  button:disabled{opacity:.6}
+  .link{background:none;color:var(--green);padding:8px;font-weight:normal;font-size:15px;margin-top:10px}
+  .msg{min-height:24px;margin-top:12px;font-size:15px}
+  .msg.err{color:var(--red)} .msg.ok{color:var(--green)}
+  .foot{margin-top:18px;text-align:center;font-size:13px;color:var(--muted)}
+  [hidden]{display:none!important}
+</style>
+</head>
+<body>
+<main class="card">
+  <span class="logo">MG</span>
+  <h1 id="title">تسجيل الدخول</h1>
+  <p id="lead">ادخل بالإيميل وكلمة المرور الخاصة بيك.</p>
+
+  <form id="login">
+    <label>الإيميل<input id="email" type="email" autocomplete="username" required inputmode="email"></label>
+    <label>كلمة المرور<input id="password" type="password" autocomplete="current-password" required></label>
+    <button type="submit">دخول</button>
+    <button type="button" class="link" id="forgot">نسيت كلمة المرور؟</button>
+  </form>
+
+  <form id="reset" hidden>
+    <label>الإيميل<input id="resetEmail" type="email" autocomplete="username" required inputmode="email"></label>
+    <button type="submit">ابعت لينك تغيير كلمة المرور</button>
+    <button type="button" class="link" id="back">رجوع لتسجيل الدخول</button>
+  </form>
+
+  <form id="newpass" hidden>
+    <label>كلمة المرور الجديدة<input id="np1" type="password" autocomplete="new-password" minlength="8" required></label>
+    <label>تأكيد كلمة المرور<input id="np2" type="password" autocomplete="new-password" minlength="8" required></label>
+    <button type="submit">حفظ والدخول</button>
+  </form>
+
+  <div class="msg" id="msg" role="alert"></div>
+  <div class="foot">MG Fleet · ميزان الأسطول</div>
+</main>
+<script src="cloud.js"></script>
+<script>
+(function () {
+  const $ = id => document.getElementById(id), C = window.MGCloud;
+  const show = name => ['login', 'reset', 'newpass'].forEach(f => $(f).hidden = f !== name);
+  const say = (text, ok) => { $('msg').textContent = text || ''; $('msg').className = 'msg ' + (ok ? 'ok' : 'err'); };
+  async function busy(form, fn) {
+    const b = form.querySelector('button[type=submit]'); b.disabled = true; say('');
+    try { await fn(); } catch (e) { say(e.message); } finally { b.disabled = false; }
+  }
+
+  // links from invitation / password-reset emails arrive with the session in the URL hash
+  const hash = new URLSearchParams(location.hash.slice(1));
+  if (hash.get('msg')) say(hash.get('msg'), true);
+  if (hash.get('error_description')) say('اللينك غير صالح أو انتهت صلاحيته. اطلب لينك جديد.');
+  if (hash.get('access_token')) {
+    C.setSession({ access_token: hash.get('access_token'), refresh_token: hash.get('refresh_token'),
+      expires_in: Number(hash.get('expires_in') || 3600), expires_at: Number(hash.get('expires_at') || 0) });
+    history.replaceState(null, '', location.pathname);
+    $('title').textContent = hash.get('type') === 'invite' ? 'أهلًا بيك في MG Fleet' : 'كلمة مرور جديدة';
+    $('lead').textContent = 'اختار كلمة مرور (8 حروف أو أرقام على الأقل) عشان تدخل بيها بعد كده.';
+    show('newpass');
+  } else if (C.getSession() && !hash.get('msg')) {
+    location.replace('./');
+  }
+
+  $('login').onsubmit = e => { e.preventDefault(); busy($('login'), async () => {
+    await C.signIn($('email').value, $('password').value); location.replace('./');
+  }); };
+  $('forgot').onclick = () => { $('resetEmail').value = $('email').value; show('reset'); say(''); };
+  $('back').onclick = () => { show('login'); say(''); };
+  $('reset').onsubmit = e => { e.preventDefault(); busy($('reset'), async () => {
+    await C.sendReset($('resetEmail').value);
+    say('لو الإيميل مسجل عندنا، هيوصلك لينك تغيير كلمة المرور خلال دقايق. شوف الـ Spam كمان.', true);
+  }); };
+  $('newpass').onsubmit = e => { e.preventDefault(); busy($('newpass'), async () => {
+    if ($('np1').value !== $('np2').value) throw Error('كلمتا المرور غير متطابقتين');
+    await C.setPassword($('np1').value);
+    say('تم الحفظ ✓', true); setTimeout(() => location.replace('./'), 600);
+  }); };
+})();
+</script>
+</body>
+</html>
