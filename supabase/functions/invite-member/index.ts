@@ -11,7 +11,7 @@
 import { createClient } from "npm:@supabase/supabase-js@2";
 
 const cors = {
-  "Access-Control-Allow-Origin": Deno.env.get("APP_URL") ?? "*",
+  "Access-Control-Allow-Origin": Deno.env.get("APP_URL") ?? "https://mg-fleet.pages.dev",
   "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type",
   "Access-Control-Allow-Methods": "POST, OPTIONS",
 };
@@ -74,7 +74,7 @@ Deno.serve(async (req) => {
   if (member?.user_id) return reply(200, { ok: true, email, invited: false, existing: true });
 
   const { error: inviteError } = await admin.auth.admin.inviteUserByEmail(email, {
-    redirectTo: `${Deno.env.get("APP_URL") ?? ""}/login.html`,
+    redirectTo: `${Deno.env.get("APP_URL") ?? "https://mg-fleet.pages.dev"}/login.html`,
   });
   if (inviteError) return reply(400, { error: "تم حفظ المستخدم لكن الدعوة لم تُرسل: " + inviteError.message });
   return reply(200, { ok: true, email, invited: true });
