@@ -3,7 +3,7 @@ const { chromium } = require('/opt/node22/lib/node_modules/playwright');
 const fs = require('fs');
 const { createServer } = require('./mock.js');
 const APP = 'http://localhost:8123';
-const OUT = '/home/claude/qa/out2'; fs.mkdirSync(OUT, { recursive: true });
+const OUT = process.env.MG_OUT || 'e2e-out'; fs.mkdirSync(OUT, { recursive: true });
 const results = [];
 const check = (name, ok, detail) => { results.push({ name, ok: !!ok, detail }); console.log((ok ? 'PASS ' : 'FAIL ') + name + (detail !== undefined ? ' — ' + JSON.stringify(detail) : '')); };
 const sleep = ms => new Promise(r => setTimeout(r, ms));

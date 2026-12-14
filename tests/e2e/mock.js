@@ -2,7 +2,7 @@
 // (versions, idempotent operation ids, money conflicts, numbering, incremental pull, tombstones).
 const fs = require('fs');
 const SB = 'https://clmvcjkhorloskgtjzet.supabase.co';
-const backup = JSON.parse(fs.readFileSync('/home/claude/qa/database.json', 'utf8'));
+const backup = JSON.parse(fs.readFileSync(process.env.MG_BACKUP_JSON || 'database.json', 'utf8'));
 const NUMBERED = ['cars','drivers','shifts','openings','handovers','transactions','oils','visa','cardReceipts','cardRemittances','fuelLogs','driverReserves21','offsets11','cashMoves18','fundEntries','companyExpenses','maintenance','reconciliations','contractTemplates','owners18'];
 
 function createServer() {
