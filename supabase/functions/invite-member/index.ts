@@ -10,13 +10,13 @@
 // Secrets (set once): supabase secrets set APP_URL=https://your-app-url
 import { createClient } from "npm:@supabase/supabase-js@2";
 
-const cors = {
-  "Access-Control-Allow-Origin": Deno.env.get("APP_URL") ?? "https://mg-fleet.pages.dev",
-  "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type",
-  "Access-Control-Allow-Methods": "POST, OPTIONS",
-};
+const APP_URL = Deno.env.get("APP_URL") ?? "https://mg-fleet.pages.dev";
+// the live site and its Cloudflare preview builds (<hash>.mg-fleet.pages.dev)
+const allowed = (origin: string) => /^https:\/\/([a-z0-9-]+\.)?mg-fleet\.pages\.dev$/.test(origin);
+let cors: Record<string, string> = {};
 
-const ROLES = ["owner", "accountant", "cashier", "driver"] as const;
+const ROLES = ["admin", "owner", "accountant", "driver"] as const;
+const GRANTS = ["open_close", "revenue", "loan", "remit", "expenses", "payroll", "fleet", "edit_past", "reports"];
 type Role = (typeof ROLES)[number];
 
 function reply(status: number, body: Record<string, unknown>) {
@@ -27,6 +27,13 @@ function reply(status: number, body: Record<string, unknown>) {
 }
 
 Deno.serve(async (req) => {
+  const origin = req.headers.get("Origin") ?? "";
+  cors = {
+    "Access-Control-Allow-Origin": allowed(origin) ? origin : APP_URL,
+    "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type",
+    "Access-Control-Allow-Methods": "POST, OPTIONS",
+    "Vary": "Origin",
+  };
   if (req.method === "OPTIONS") return new Response("ok", { headers: cors });
   if (req.method !== "POST") return reply(405, { error: "Method not allowed" });
 
@@ -40,9 +47,9 @@ Deno.serve(async (req) => {
   const { data: who } = await asCaller.auth.getUser();
   if (!who?.user) return reply(401, { error: "سجّل الدخول أولًا" });
   const { data: role } = await asCaller.rpc("my_role");
-  if (role !== "owner") return reply(403, { error: "إضافة المستخدمين للمالك فقط" });
+  if (role !== "admin") return reply(403, { error: "إضافة المستخدمين للحساب الرئيسي فقط" });
 
-  let input: { email?: string; role?: Role; driverId?: string | null; name?: string; active?: boolean };
+  let input: { email?: string; role?: Role; driverId?: string | null; ownerId?: string | null; grants?: string[]; name?: string; active?: boolean };
   try {
     input = await req.json();
   } catch {
@@ -53,12 +60,17 @@ Deno.serve(async (req) => {
   if (!ROLES.includes(input.role as Role)) return reply(400, { error: "الدور غير صحيح" });
   const driverId = input.role === "driver" ? String(input.driverId ?? "") : null;
   if (input.role === "driver" && !driverId) return reply(400, { error: "اختر السائق المرتبط بالحساب" });
+  const ownerId = input.role === "owner" ? String(input.ownerId ?? "") : null;
+  if (input.role === "owner" && !ownerId) return reply(400, { error: "اختر المالك المرتبط بالحساب" });
+  const grants = input.role === "accountant" ? (input.grants ?? []).filter((g) => GRANTS.includes(g)) : [];
 
   // Save the member as the owner (so triggers check driver link and the last-owner rule)
   const { error: saveError } = await asCaller.from("members").upsert({
     email,
     role: input.role,
     driver_id: driverId,
+    owner_id: ownerId,
+    grants,
     display_name: input.name?.slice(0, 120) || null,
     active: input.active !== false,
   }, { onConflict: "email" });
@@ -74,7 +86,7 @@ Deno.serve(async (req) => {
   if (member?.user_id) return reply(200, { ok: true, email, invited: false, existing: true });
 
   const { error: inviteError } = await admin.auth.admin.inviteUserByEmail(email, {
-    redirectTo: `${Deno.env.get("APP_URL") ?? "https://mg-fleet.pages.dev"}/login.html`,
+    redirectTo: `${allowed(origin) ? origin : APP_URL}/login.html`,
   });
   if (inviteError) return reply(400, { error: "تم حفظ المستخدم لكن الدعوة لم تُرسل: " + inviteError.message });
   return reply(200, { ok: true, email, invited: true });

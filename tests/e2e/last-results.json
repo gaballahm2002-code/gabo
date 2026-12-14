@@ -1,0 +1,238 @@
+[
+ {
+  "name": "opens online with real data",
+  "ok": true,
+  "detail": {
+   "tx": 101,
+   "shifts": 224
+  }
+ },
+ {
+  "name": "50 entries saved while offline",
+  "ok": true,
+  "detail": {
+   "allOk": true,
+   "count": 151,
+   "pending": 50,
+   "online": false
+  }
+ },
+ {
+  "name": "reopens offline from the device copy, entries intact",
+  "ok": true,
+  "detail": {
+   "off": 50,
+   "pending": 50,
+   "source": "device"
+  }
+ },
+ {
+  "name": "after restarting the browser offline, data and queue are still there",
+  "ok": true,
+  "detail": {
+   "off": 50,
+   "pending": 50
+  }
+ },
+ {
+  "name": "no page errors so far",
+  "ok": true,
+  "detail": []
+ },
+ {
+  "name": "all 50 reached the server exactly once (lost answer retried safely)",
+  "ok": true,
+  "detail": 50
+ },
+ {
+  "name": "server assigned document numbers",
+  "ok": true,
+  "detail": [
+   "MG-0001066",
+   "MG-0001067"
+  ]
+ },
+ {
+  "name": "the retry was answered from the stored result (no second apply)",
+  "ok": true,
+  "detail": {
+   "calls": 2,
+   "ops": 1
+  }
+ },
+ {
+  "name": "the app shows the server numbers",
+  "ok": true
+ },
+ {
+  "name": "each device receives the other device's entry automatically",
+  "ok": true,
+  "detail": {
+   "A": true,
+   "B": true
+  }
+ },
+ {
+  "name": "editing the same shift on two devices becomes a conflict to review (nothing overwritten)",
+  "ok": true,
+  "detail": {
+   "st": {
+    "online": true,
+    "syncing": true,
+    "error": "",
+    "lastSync": 1797287755907,
+    "pending": 0,
+    "conflicts": 1,
+    "inflight": false
+   },
+   "list": [
+    "CONFLICT: السجل 00ce7293-f4ed-4553-ab7e-3d3bbbec0702 اتعدل من مستخدم تاني؛ حدّث الصفحة"
+   ]
+  }
+ },
+ {
+  "name": "after review, the chosen version is saved",
+  "ok": true
+ },
+ {
+  "name": "two offline payments to the same driver: only one is posted, the other waits for review",
+  "ok": true,
+  "detail": [
+   "payB"
+  ]
+ },
+ {
+  "name": "driver balances identical on both devices after sync",
+  "ok": true
+ },
+ {
+  "name": "only the test driver's balance changed",
+  "ok": true,
+  "detail": [
+   "ef7a750e-ba16-40a2-b9f3-e2e12bb52671"
+  ]
+ },
+ {
+  "name": "treasury balance identical on both devices",
+  "ok": true,
+  "detail": {
+   "treasuryA": 106.42,
+   "treasuryB": 106.42
+  }
+ },
+ {
+  "name": "driver statement published with the same numbers",
+  "ok": true,
+  "detail": {
+   "due": 1083.92,
+   "custody": 0,
+   "net": 1083.92,
+   "name": "عبد الرحمن عبد الهادي",
+   "available": 1083.92,
+   "reserve": 0,
+   "cardHeld": 0,
+   "loans": 15452,
+   "deductions": 0,
+   "paid": 500,
+   "cycles": [
+    {
+     "n": 1,
+     "done": 13,
+     "required": 13,
+     "complete": true,
+     "from": "2026-10-21",
+     "to": "2026-11-03",
+     "target": 4608.33,
+     "paid": 4608.33,
+     "offset": 0,
+     "remaining": 0,
+     "status": "✓ تم الاستلام"
+    },
+    {
+     "n": 2,
+     "done": 10,
+     "required": 10,
+     "complete": true,
+     "from": "2026-11-05",
+     "to": "2026-11-19",
+     "target": 4368.26,
+     "paid": 4368.26,
+     "offset": 0,
+     "remaining": 0,
+     "status": "✓ تم الاستلام"
+    },
+    {
+     "n": 3,
+     "done": 10,
+     "required": 10,
+     "complete": true,
+     "from": "2026-11-20",
+     "to": "2026-11-30",
+     "target": 5343.67,
+     "paid": 5343.67,
+     "offset": 0,
+     "remaining": 0,
+     "status": "✓ تم الاستلام"
+    },
+    {
+     "n": 4,
+     "done": 2,
+     "required": 10,
+     "complete": false,
+     "from": "2026-12-01",
+     "to": "2026-12-01",
+     "target": 2065,
+     "paid": 1631.74,
+     "offset": 0,
+     "remaining": 433.26,
+     "status": "جارية"
+    }
+   ],
+   "payrollDays": 10,
+   "payrollHold": 3
+  }
+ },
+ {
+  "name": "no page errors on device A",
+  "ok": true,
+  "detail": []
+ },
+ {
+  "name": "no page errors on device B",
+  "ok": true,
+  "detail": []
+ },
+ {
+  "name": "driver sees his statement and salary cycle",
+  "ok": true,
+  "detail": {
+   "due": "1,083.92 ج",
+   "cyc": "الدورة 4: تم 2 من 10 ورديات"
+  }
+ },
+ {
+  "name": "driver page opens offline with the last copy",
+  "ok": true,
+  "detail": {
+   "due": "1,083.92 ج",
+   "note": "🟠 بدون إنترنت — بتشوف آخر نسخة اتحملت 15/12/2026, 00:36:10"
+  }
+ },
+ {
+  "name": "owner sees his cars, profit and payouts",
+  "ok": true,
+  "detail": {
+   "profit": "123,302.82 ج",
+   "rows": 3,
+   "received": "111,354.1 ج"
+  }
+ },
+ {
+  "name": "limited accountant lands on an allowed page and sees no reports/settings",
+  "ok": true,
+  "detail": {
+   "page": "handovers",
+   "navText": "🚘 التشغيل\nفتح وتسليم ورديةإيراد الوردياتالعقود\n💵 المرتبات\n📝 المسودات"
+  }
+ }
+]

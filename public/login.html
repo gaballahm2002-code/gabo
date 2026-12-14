@@ -3,12 +3,12 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<meta name="theme-color" content="#112b39">
+<meta name="theme-color" content="#0f2d3a"><link rel="manifest" href="/manifest.webmanifest"><link rel="icon" href="/icons/icon-192.png">
 <title>تسجيل الدخول | MG Fleet</title>
-<style>
+<style>@font-face{font-family:Cairo;font-weight:400;src:url(/fonts/cairo-arabic-400-normal.woff2) format('woff2')}@font-face{font-family:Cairo;font-weight:700;src:url(/fonts/cairo-arabic-700-normal.woff2) format('woff2')}
   :root{--ink:#172a3a;--muted:#5f6f7e;--green:#087e76;--nav:#112b39;--red:#b84242;--line:#d6dee5}
   *{box-sizing:border-box}
-  body{margin:0;min-height:100vh;display:grid;place-items:center;background:linear-gradient(160deg,#112b39 0%,#1d4a57 55%,#087e76 100%);font:16px/1.7 Tahoma,Arial,sans-serif;color:var(--ink);padding:18px}
+  body{margin:0;min-height:100vh;display:grid;place-items:center;background:linear-gradient(160deg,#112b39 0%,#1d4a57 55%,#087e76 100%);font:16px/1.7 Cairo,Tahoma,Arial,sans-serif;color:var(--ink);padding:18px}
   .card{width:100%;max-width:420px;background:#fff;border-radius:18px;padding:30px 26px;box-shadow:0 18px 50px #0004}
   .logo{display:inline-grid;place-items:center;width:54px;height:54px;border-radius:14px;background:var(--nav);color:#fff;font-weight:bold;font-size:20px;letter-spacing:1px}
   h1{font-size:22px;margin:16px 0 4px}
@@ -52,9 +52,9 @@
   </form>
 
   <div class="msg" id="msg" role="alert"></div>
-  <div class="foot">MG Fleet · ميزان الأسطول</div>
+  <div class="foot">MG Fleet · ميزان الأسطول<br>تم التطوير بواسطة المهندس محمد جاب الله 01062590053</div>
 </main>
-<script src="cloud.js"></script>
+<script src="/js/cloud.js"></script>
 <script>
 (function () {
   const $ = id => document.getElementById(id), C = window.MGCloud;
@@ -77,11 +77,11 @@
     $('lead').textContent = 'اختار كلمة مرور (8 حروف أو أرقام على الأقل) عشان تدخل بيها بعد كده.';
     show('newpass');
   } else if (C.getSession() && !hash.get('msg')) {
-    location.replace('./');
+    location.replace('/');
   }
 
   $('login').onsubmit = e => { e.preventDefault(); busy($('login'), async () => {
-    await C.signIn($('email').value, $('password').value); location.replace('./');
+    await C.signIn($('email').value, $('password').value); location.replace('/');
   }); };
   $('forgot').onclick = () => { $('resetEmail').value = $('email').value; show('reset'); say(''); };
   $('back').onclick = () => { show('login'); say(''); };
@@ -92,9 +92,10 @@
   $('newpass').onsubmit = e => { e.preventDefault(); busy($('newpass'), async () => {
     if ($('np1').value !== $('np2').value) throw Error('كلمتا المرور غير متطابقتين');
     await C.setPassword($('np1').value);
-    say('تم الحفظ ✓', true); setTimeout(() => location.replace('./'), 600);
+    say('تم الحفظ ✓', true); setTimeout(() => location.replace('/'), 600);
   }); };
 })();
 </script>
+<script>if('serviceWorker' in navigator)navigator.serviceWorker.register('/sw.js').catch(function(){});</script>
 </body>
 </html>

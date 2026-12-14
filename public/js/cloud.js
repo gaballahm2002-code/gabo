@@ -16,14 +16,25 @@
   }
   function setSession(s) {
     if (!s) return localStorage.removeItem(SKEY);
+    const prev = getSession() || {};
     localStorage.setItem(SKEY, JSON.stringify({
       access_token: s.access_token,
       refresh_token: s.refresh_token,
       expires_at: Number(s.expires_at) || now() + Number(s.expires_in || 3600),
-      email: (s.user && s.user.email) || s.email || '',
+      email: (s.user && s.user.email) || s.email || prev.email || '',
+      user_id: (s.user && s.user.id) || prev.user_id || '',
+      verified_at: Date.now(), // last time the server confirmed this sign-in
     }));
   }
-  function logout(message) {
+  const OFFLINE_DAYS = 30;
+  function offlineAllowed() {
+    const s = getSession();
+    return !!s && Date.now() - (s.verified_at || 0) < OFFLINE_DAYS * 86400000;
+  }
+  function offlineError(e) { const x = Error('مفيش اتصال بالإنترنت'); x.offline = true; x.cause = e; return x; }
+  function logout(message, force) {
+    if (!force && window.MGCloud && MGCloud.pendingCount && MGCloud.pendingCount() > 0 &&
+        !confirm('فيه حركات لسه ما اترفعتش على السيرفر. لو خرجت هتفضل محفوظة على الجهاز ده وهتترفع لما تدخل تاني. تخرج؟')) return;
     const s = getSession();
     setSession(null);
     if (s) {
@@ -32,7 +43,7 @@
           headers: { apikey: CFG.key, Authorization: 'Bearer ' + s.access_token } }).catch(() => {});
       } catch {}
     }
-    location.replace('login.html' + (message ? '#msg=' + encodeURIComponent(message) : ''));
+    location.replace('/login' + (message ? '#msg=' + encodeURIComponent(message) : ''));
   }
 
   // ---------------- HTTP ----------------
@@ -53,17 +64,21 @@
     x.open(method, CFG.url + path, false);
     const h = headers(token, extraHeaders);
     for (const k in h) x.setRequestHeader(k, h[k]);
-    x.send(body === undefined ? null : JSON.stringify(body));
-    if (x.status === 401) { logout('انتهت الجلسة؛ سجّل الدخول مرة أخرى'); throw Error('انتهت الجلسة'); }
+    try { x.send(body === undefined ? null : JSON.stringify(body)); } catch (e) { throw offlineError(e); }
+    if (x.status === 0) throw offlineError();
+    if (x.status === 401) { logout('انتهت الجلسة؛ سجّل الدخول مرة أخرى', true); throw Error('انتهت الجلسة'); }
     if (x.status < 200 || x.status >= 300) throw Error(errorText(x.status, x.responseText));
     return x.responseText ? JSON.parse(x.responseText) : null;
   }
   async function request(method, path, body, extraHeaders) {
     const token = await ensureToken();
-    const r = await fetch(CFG.url + path, { method, headers: headers(token, extraHeaders),
-      body: body === undefined ? undefined : JSON.stringify(body) });
+    let r;
+    try {
+      r = await fetch(CFG.url + path, { method, headers: headers(token, extraHeaders),
+        body: body === undefined ? undefined : JSON.stringify(body), signal: AbortSignal.timeout(30000) });
+    } catch (e) { throw offlineError(e); }
     const text = await r.text();
-    if (r.status === 401) { logout('انتهت الجلسة؛ سجّل الدخول مرة أخرى'); throw Error('انتهت الجلسة'); }
+    if (r.status === 401) { logout('انتهت الجلسة؛ سجّل الدخول مرة أخرى', true); throw Error('انتهت الجلسة'); }
     if (!r.ok) throw Error(errorText(r.status, text));
     return text ? JSON.parse(text) : null;
   }
@@ -72,29 +87,31 @@
   function refreshBody(s) { return JSON.stringify({ refresh_token: s.refresh_token }); }
   function ensureTokenSync() {
     const s = getSession();
-    if (!s) { logout(); throw Error('سجّل الدخول'); }
+    if (!s) { logout(null, true); throw Error('سجّل الدخول'); }
     if (s.expires_at - now() > 90) return s.access_token;
     const x = new XMLHttpRequest();
     x.open('POST', CFG.url + '/auth/v1/token?grant_type=refresh_token', false);
     x.setRequestHeader('apikey', CFG.key);
     x.setRequestHeader('Content-Type', 'application/json');
-    x.send(refreshBody(s));
-    if (x.status !== 200) { logout('انتهت الجلسة؛ سجّل الدخول مرة أخرى'); throw Error('انتهت الجلسة'); }
+    try { x.send(refreshBody(s)); } catch (e) { if (offlineAllowed()) return s.access_token; throw offlineError(e); }
+    if (x.status === 0) { if (offlineAllowed()) return s.access_token; throw offlineError(); }
+    if (x.status !== 200) { logout('انتهت الجلسة؛ سجّل الدخول مرة أخرى', true); throw Error('انتهت الجلسة'); }
     setSession(JSON.parse(x.responseText));
     return getSession().access_token;
   }
   let refreshing = null;
   async function ensureToken() {
     const s = getSession();
-    if (!s) { logout(); throw Error('سجّل الدخول'); }
+    if (!s) { logout(null, true); throw Error('سجّل الدخول'); }
     if (s.expires_at - now() > 90) return s.access_token;
     refreshing = refreshing || fetch(CFG.url + '/auth/v1/token?grant_type=refresh_token', {
       method: 'POST', headers: { apikey: CFG.key, 'Content-Type': 'application/json' }, body: refreshBody(s),
+      signal: AbortSignal.timeout(15000),
     }).then(async r => {
-      if (!r.ok) { logout('انتهت الجلسة؛ سجّل الدخول مرة أخرى'); throw Error('انتهت الجلسة'); }
+      if (!r.ok) { logout('انتهت الجلسة؛ سجّل الدخول مرة أخرى', true); throw Error('انتهت الجلسة'); }
       setSession(await r.json());
-    }).finally(() => { refreshing = null; });
-    await refreshing;
+    }, e => { throw offlineError(e); }).finally(() => { refreshing = null; });
+    try { await refreshing; } catch (e) { if (e.offline && offlineAllowed()) return s.access_token; throw e; }
     return getSession().access_token;
   }
   async function signIn(email, password) {
@@ -110,7 +127,7 @@
     setSession(j);
   }
   async function sendReset(email) {
-    const r = await fetch(CFG.url + '/auth/v1/recover?redirect_to=' + encodeURIComponent(location.origin + '/login.html'), {
+    const r = await fetch(CFG.url + '/auth/v1/recover?redirect_to=' + encodeURIComponent(location.origin + '/login'), {
       method: 'POST', headers: { apikey: CFG.key, 'Content-Type': 'application/json' },
       body: JSON.stringify({ email: email.trim().toLowerCase() }),
     });
@@ -122,7 +139,7 @@
   // keep the token fresh while a page is open
   setInterval(() => { if (getSession()) ensureToken().catch(() => {}); }, 4 * 60 * 1000);
 
-  window.MGCloud = { CFG, token: ensureToken, getSession, setSession, logout, requestSync, request, signIn, sendReset, setPassword,
+  window.MGCloud = { CFG, token: ensureToken, offlineAllowed, getSession, setSession, logout, requestSync, request, signIn, sendReset, setPassword,
     rpc: (name, args) => request('POST', '/rest/v1/rpc/' + name, args || {}),
     rpcSync: (name, args) => requestSync('POST', '/rest/v1/rpc/' + name, args || {}) };
 })();

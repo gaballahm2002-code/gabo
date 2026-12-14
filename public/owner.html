@@ -1,0 +1,118 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#0f2d3a">
+<link rel="manifest" href="/manifest.webmanifest"><link rel="icon" href="/icons/icon-192.png">
+<title>حساب المالك | MG Fleet</title>
+<link rel="stylesheet" href="/css/portal.css">
+</head>
+<body>
+<header>
+  <div class="top">
+    <div class="brand"><img id="logo" alt="" hidden><div><span id="company">MG Fleet</span><small>حساب المالك</small></div></div>
+    <div><button id="pdf">⬇ PDF</button> <button id="logout">خروج</button></div>
+  </div>
+  <div class="hello" id="hello">جارٍ التحميل…</div>
+  <div class="netnote" id="netnote" hidden></div>
+</header>
+<main>
+  <div class="cards">
+    <div class="card"><label>📈 أرباحك في الفترة</label><div class="v plus" id="profit">—</div><div class="hint" id="shareHint"></div></div>
+    <div class="card"><label>💸 استلمت في الفترة</label><div class="v info" id="received">—</div></div>
+    <div class="card"><label>🧾 عمولات التحويل</label><div class="v minus" id="fees">—</div></div>
+    <div class="card"><label>🤝 سلف دفعتها للسائقين</label><div class="v warn" id="loans">—</div></div>
+    <div class="card wide2"><label>💰 الرصيد المتبقي ليك (من أول التشغيل)</label><div class="v big" id="balance">—</div>
+      <div class="hint" id="balanceHint"></div></div>
+  </div>
+
+  <section>
+    <div class="filters">
+      <label>من<input type="date" id="from"></label>
+      <label>إلى<input type="date" id="to"></label>
+      <label>العربية<select id="car"><option value="">كل العربيات</option></select></label>
+    </div>
+    <div class="tabs"><button id="tabCars" class="on">العربيات</button><button id="tabShifts">الورديات</button><button id="tabMoves">المبالغ</button></div>
+  </section>
+
+  <section id="carsBox"><h2>إيرادات ومصروفات عربياتك</h2><div class="tablewrap"><table id="carTable"></table></div>
+    <p class="hint">الأرقام بالشهر: لو اخترت فترة جزء من شهر، الشهر بيتحسب كامل.</p></section>
+  <section id="shiftsBox" hidden><h2>الورديات</h2><div class="sums" id="shiftSums"></div><div id="shifts"></div></section>
+  <section id="movesBox" hidden><h2>المبالغ اللي استلمتها والسلف</h2><div id="moves"></div></section>
+  <div class="upd" id="updated"></div>
+  <footer class="credit">تم التطوير بواسطة المهندس محمد جاب الله 01062590053</footer>
+</main>
+<script src="/js/cloud.js"></script>
+<script src="/js/portal.js"></script>
+<script>
+(async function () {
+  const P = window.MGPortal, $ = P.$, h = P.h, fmt = P.fmt;
+  const data = await P.load('owner', async C => {
+    const [state, st] = await Promise.all([C.rpc('load_state'), C.request('GET', '/rest/v1/owner_statements?select=data,computed_at')]);
+    return { state, statement: st[0] || null };
+  });
+  if (!data) return;
+  const { state, statement } = data;
+  if (state.me.role !== 'owner') return location.replace(state.me.role === 'driver' ? '/driver' : '/');
+  P.brand(state.publicSettings);
+  if (!statement) { $('hello').textContent = 'أهلًا'; $('updated').textContent = 'الحساب لسه ما اتحسبش؛ هيظهر بعد أول تسجيل من الشركة.'; return; }
+  const d = statement.data;
+  $('hello').textContent = 'أهلًا ' + (d.name || state.me.name || '');
+  $('updated').textContent = 'آخر تحديث للحساب: ' + new Date(statement.computed_at).toLocaleString('en-GB');
+  $('car').innerHTML += d.cars.map(c => `<option value="${h(c.id)}">${h(c.plate)} ${h(c.name || '')}</option>`).join('');
+  const share = Number(d.share ?? 100) / 100;
+  $('shareHint').textContent = share < 1 ? `نسبتك ${fmt(share * 100)}% من ربح العربيات` : 'ربح عربياتك بعد كل المصروفات';
+  // whole history: profit owed vs net received
+  const totalProfit = d.cars.reduce((a, c) => a + c.months.reduce((x, m) => x + m.profit, 0), 0) * share;
+  const bal = totalProfit - Number(d.netReceived || 0);
+  $('balance').innerHTML = fmt(Math.abs(bal)) + ' <small>ج ' + (bal < 0 ? 'استلمت زيادة' : 'ليك') + '</small>';
+  $('balance').className = 'v big ' + (bal < 0 ? 'minus' : 'plus');
+  $('balanceHint').textContent = `إجمالي أرباحك ${fmt(totalProfit)} ج − صافي اللي استلمته ${fmt(d.netReceived)} ج (بعد التمويل والسلف)`;
+
+  P.range();
+  function draw() {
+    const from = $('from').value || '0000-01-01', to = $('to').value || '9999-12-31', car = $('car').value;
+    const mFrom = from.slice(0, 7), mTo = to.slice(0, 7);
+    const cars = d.cars.filter(c => !car || c.id === car);
+    const rows = cars.map(c => {
+      const ms = c.months.filter(m => m.month >= mFrom && m.month <= mTo);
+      const s = k => ms.reduce((a, m) => a + Number(m[k] || 0), 0);
+      return { c, gross: s('gross'), fuel: s('fuel'), allowance: s('allowance'), shares: s('shares'), maint: s('maintenance'),
+        other: s('overhead') + s('fees'), profit: s('profit'), shifts: s('shifts') };
+    });
+    const tot = k => rows.reduce((a, r) => a + r[k], 0);
+    $('carTable').innerHTML = `<thead><tr><th>العربية</th><th>ورديات</th><th>الإيراد</th><th>بنزين</th><th>مصروف</th><th>نصيب السائقين</th><th>صيانة</th><th>مصروفات أخرى</th><th>الربح</th></tr></thead><tbody>` +
+      rows.map(r => `<tr><td>${h(r.c.plate)} ${h(r.c.name || '')}</td><td>${r.shifts}</td><td>${fmt(r.gross)}</td><td>${fmt(r.fuel)}</td><td>${fmt(r.allowance)}</td><td>${fmt(r.shares)}</td><td>${fmt(r.maint)}</td><td>${fmt(r.other)}</td><td class="${r.profit < 0 ? 'minus' : 'plus'}"><b>${fmt(r.profit)}</b></td></tr>`).join('') +
+      `<tr><td><b>الإجمالي</b></td><td>${tot('shifts')}</td><td><b>${fmt(tot('gross'))}</b></td><td>${fmt(tot('fuel'))}</td><td>${fmt(tot('allowance'))}</td><td>${fmt(tot('shares'))}</td><td>${fmt(tot('maint'))}</td><td>${fmt(tot('other'))}</td><td><b>${fmt(tot('profit'))}</b></td></tr></tbody>`;
+    $('profit').innerHTML = fmt(tot('profit') * share) + ' <small>ج</small>';
+    const inRange = x => x.date >= from && x.date <= to;
+    const payouts = d.moves.filter(m => m.type === 'payout' && inRange(m)), funding = d.moves.filter(m => m.type === 'funding' && inRange(m));
+    const fees = d.fees.filter(inRange), loans = d.loans.filter(inRange);
+    $('received').innerHTML = fmt(payouts.reduce((a, m) => a + m.amount, 0)) + ' <small>ج</small>';
+    $('fees').innerHTML = fmt(fees.reduce((a, m) => a + m.amount, 0)) + ' <small>ج</small>';
+    $('loans').innerHTML = fmt(loans.reduce((a, m) => a + m.amount, 0)) + ' <small>ج</small>';
+    const ss = d.shifts.filter(s => inRange(s) && (!car || s.car === car)).sort((a, b) => b.date.localeCompare(a.date));
+    const carName = id => { const c = d.cars.find(x => x.id === id); return c ? c.plate + ' ' + (c.name || '') : ''; };
+    $('shiftSums').innerHTML = `<span>ورديات <b>${ss.length}</b></span><span>الإيراد <b>${fmt(ss.reduce((a, s) => a + s.gross, 0))}</b></span><span>نصيب الشركة <b class="plus">${fmt(ss.reduce((a, s) => a + s.company, 0))}</b></span>`;
+    $('shifts').innerHTML = ss.length ? ss.map(s => `<div class="item"><div><div class="d">${h(s.date)} · ${h(s.slot || '')} · ${h(carName(s.car))}</div><div class="s">${h(s.driver)}</div></div>
+      <div class="a">${fmt(s.gross)} ج<div class="s">إيراد</div></div>
+      <div class="grid2"><span>بنزين: <b>${fmt(s.fuel)}</b></span><span>مصروف: <b>${fmt(s.expense)}</b></span><span>الصافي: <b>${fmt(s.net)}</b></span><span>نصيب الشركة: <b>${fmt(s.company)}</b></span></div></div>`).join('')
+      : '<div class="empty">مفيش ورديات في الفترة دي</div>';
+    const list = [
+      ...payouts.map(m => ({ date: m.date, t: `استلمت ${m.number ? '· ' + m.number : ''}`, s: m.note + (m.time ? ' · ' + m.time : ''), a: `<span class="plus">${fmt(m.amount)}</span>` })),
+      ...funding.map(m => ({ date: m.date, t: 'تمويل منك للشركة', s: m.note, a: `<span class="info">${fmt(m.amount)}</span>` })),
+      ...fees.map(m => ({ date: m.date, t: 'عمولة تحويل', s: m.note, a: `<span class="minus">${fmt(m.amount)}</span>` })),
+      ...loans.map(m => ({ date: m.date, t: 'سلفة دفعتها للسائق ' + m.driver, s: m.note, a: `<span class="warn">${fmt(m.amount)}</span>` })),
+    ].sort((a, b) => b.date.localeCompare(a.date));
+    $('moves').innerHTML = list.length ? list.map(x => `<div class="item"><div><div class="d">${h(x.t)}</div><div class="s">${h(x.date)} ${h(x.s || '')}</div></div><div class="a">${x.a} ج</div></div>`).join('')
+      : '<div class="empty">مفيش مبالغ في الفترة دي</div>';
+  }
+  $('from').onchange = $('to').onchange = $('car').onchange = draw;
+  P.tabs({ tabCars: 'carsBox', tabShifts: 'shiftsBox', tabMoves: 'movesBox' });
+  $('pdf').onclick = () => { document.title = 'كشف حساب المالك ' + (d.name || '') + ' ' + $('from').value + ' - ' + $('to').value; window.print(); };
+  draw();
+})();
+</script>
+</body>
+</html>

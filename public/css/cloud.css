@@ -1,0 +1,59 @@
+/* MG Fleet Cloud — font, 4 themes, status bar, mobile polish */
+@font-face{font-family:Cairo;font-style:normal;font-weight:400;font-display:swap;src:url(/fonts/cairo-arabic-400-normal.woff2) format('woff2');unicode-range:U+0600-06FF,U+0750-077F,U+0870-088E,U+0890-0891,U+0897-08E1,U+08E3-08FF,U+200C-200E,U+2010-2011,U+204F,U+2E41,U+FB50-FDFF,U+FE70-FE74,U+FE76-FEFC}
+@font-face{font-family:Cairo;font-style:normal;font-weight:600;font-display:swap;src:url(/fonts/cairo-arabic-600-normal.woff2) format('woff2');unicode-range:U+0600-06FF,U+0750-077F,U+0870-088E,U+0890-0891,U+0897-08E1,U+08E3-08FF,U+200C-200E,U+2010-2011,U+204F,U+2E41,U+FB50-FDFF,U+FE70-FE74,U+FE76-FEFC}
+@font-face{font-family:Cairo;font-style:normal;font-weight:700;font-display:swap;src:url(/fonts/cairo-arabic-700-normal.woff2) format('woff2');unicode-range:U+0600-06FF,U+0750-077F,U+0870-088E,U+0890-0891,U+0897-08E1,U+08E3-08FF,U+200C-200E,U+2010-2011,U+204F,U+2E41,U+FB50-FDFF,U+FE70-FE74,U+FE76-FEFC}
+@font-face{font-family:Cairo;font-style:normal;font-weight:400;font-display:swap;src:url(/fonts/cairo-latin-400-normal.woff2) format('woff2');unicode-range:U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD}
+@font-face{font-family:Cairo;font-style:normal;font-weight:700;font-display:swap;src:url(/fonts/cairo-latin-700-normal.woff2) format('woff2');unicode-range:U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD}
+
+html body,html button,html input,html select,html textarea{font-family:Cairo,Tahoma,Arial,sans-serif!important}
+html button,html .card,html .panel,html a,html input,html select{transition:background-color .18s,color .18s,border-color .18s,box-shadow .18s}
+
+/* ---------- themes ---------- */
+html[data-mg-theme=light]{--bg:#F5F7FA;--card:#fff;--ink:#172a3a;--muted:#5f6f7e;--line:#e0e6ec;--green:#0a8f6a;--nav:#0f2d3a;--red:#c0392b;--accent:#0a8f6a}
+html[data-mg-theme=midnight]{--bg:#0B1220;--card:#121c2e;--ink:#e6edf7;--muted:#93a4bd;--line:#22314b;--green:#3b82f6;--nav:#070d18;--red:#f87171;--accent:#3b82f6}
+html[data-mg-theme=neon]{--bg:#090D18;--card:#111729;--ink:#eef2ff;--muted:#9aa6c4;--line:#252f4d;--green:#8b5cf6;--nav:#05070f;--red:#fb7185;--accent:#2dd4bf}
+html[data-mg-theme=luxury]{--bg:#151515;--card:#1f1f1f;--ink:#f3efe6;--muted:#b3a98f;--line:#33302a;--green:#c9a227;--nav:#0d0d0d;--red:#e57373;--accent:#c9a227}
+
+html[data-mg-theme] body{background:var(--bg)!important;color:var(--ink)!important}
+html[data-mg-theme] aside{background:var(--nav)!important}
+html[data-mg-theme] .card,html[data-mg-theme] .panel,html[data-mg-theme] dialog,html[data-mg-theme] #cloudBar{background:var(--card)!important;color:var(--ink)!important;border-color:var(--line)!important}
+html[data-mg-theme] main button:not(.secondary):not(.danger),html[data-mg-theme] dialog button:not(.secondary):not(.danger){background:var(--green)!important;color:#fff!important}
+html[data-mg-theme] nav button.active{background:var(--green)!important;color:#fff!important}
+html:is([data-mg-theme=midnight],[data-mg-theme=neon],[data-mg-theme=luxury]) :is(input,select,textarea){background:#0e1626!important;color:var(--ink)!important;border-color:var(--line)!important}
+html[data-mg-theme=luxury] :is(input,select,textarea){background:#191919!important}
+html:is([data-mg-theme=midnight],[data-mg-theme=neon],[data-mg-theme=luxury]) :is(th,.note,button.secondary,.pill){background:color-mix(in srgb,var(--card) 70%,var(--line))!important;color:var(--ink)!important}
+html:is([data-mg-theme=midnight],[data-mg-theme=neon],[data-mg-theme=luxury]) :is(td,th){border-color:var(--line)!important}
+html:is([data-mg-theme=midnight],[data-mg-theme=neon],[data-mg-theme=luxury]) :is(.muted,small,label){color:var(--muted)}
+html[data-mg-theme=neon] .card .value{background:linear-gradient(90deg,#8b5cf6,#2dd4bf);-webkit-background-clip:text;background-clip:text;color:transparent!important}
+html[data-mg-theme=luxury] .card .value,html[data-mg-theme=luxury] h1{color:#d9b54a!important}
+
+/* money colours */
+.negative,.minus{color:var(--red)!important}
+.positive,.plus{color:var(--green)!important}
+
+/* sticky table headers */
+.tablewrap{max-height:70vh}
+.tablewrap thead th{position:sticky;top:0;z-index:1}
+
+/* ---------- sync status bar ---------- */
+#syncBar{position:sticky;top:0;z-index:50;display:flex;flex-wrap:wrap;gap:6px 14px;align-items:center;justify-content:space-between;
+  padding:7px 14px;font-size:14px;font-weight:600;color:#fff;margin-right:238px}
+#syncBar.ok{background:#0a8f6a}#syncBar.offline{background:#d97706}#syncBar.syncing{background:#2563eb}
+#syncBar.error{background:#c0392b}#syncBar.conflict{background:#7c3aed}
+#syncBar .sb-meta{font-weight:400;opacity:.9;font-size:13px}
+#syncBar button{background:#ffffff26!important;color:#fff!important;border:0;border-radius:8px;padding:5px 12px;font-size:13px;margin-inline-start:6px;cursor:pointer}
+
+#cloudBar{display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;background:#fff;border:1px solid var(--line);border-radius:12px;padding:8px 12px;margin-bottom:16px;font-size:14px}
+#cloudBar button{padding:7px 12px;font-size:13px}
+#cloudBar select{width:auto;margin:0 0 0 6px;padding:7px 10px;font-size:13px}
+#creditLine{margin:28px 0 8px;text-align:center;font-size:13px;color:var(--muted)}
+
+@media(max-width:1100px){#syncBar{margin-right:0}}
+@media(max-width:700px){
+  #syncBar{font-size:13px;padding:6px 10px}
+  #syncBar .sb-meta{display:none}
+  #cloudBar{font-size:13px}#cloudBar span:first-child{flex-basis:100%}
+  main button,dialog button{min-height:44px}
+  input,select,textarea{font-size:16px!important}
+}
+@media print{#syncBar,#cloudBar,#creditLine{display:none!important}}

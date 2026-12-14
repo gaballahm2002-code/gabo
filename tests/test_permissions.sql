@@ -42,13 +42,17 @@ insert into public.records(kind, id, data) values
   ('oils', 'o1', jsonb_build_object('id','o1','car','c1','d1','d2','d2','d1','date',public.cairo_today()::text,'amount',300)),
   ('cashMoves18', 'cm1', jsonb_build_object('id','cm1','date',public.cairo_today()::text,'amount',5000));
 
-insert into public.members(email, role) values ('owner@mg.test','owner'), ('acc@mg.test','accountant'), ('cash@mg.test','cashier');
+insert into public.records(kind, id, data) values ('owners18', 'o1', '{"id":"o1","name":"سلامه"}');
+insert into public.members(email, role) values ('owner@mg.test','admin');
+insert into public.members(email, role, grants) values ('acc@mg.test','accountant', array['open_close','revenue','loan','remit','expenses','payroll','fleet','edit_past']),
+  ('cash@mg.test','accountant', array['open_close','revenue','loan','remit']);
 insert into public.members(email, role, driver_id) values ('d1@mg.test','driver','d1'), ('d2@mg.test','driver','d2');
-insert into auth.users(email) values ('owner@mg.test'),('acc@mg.test'),('cash@mg.test'),('d1@mg.test'),('d2@mg.test');
+insert into public.members(email, role, owner_id) values ('carowner@mg.test','owner','o1');
+insert into auth.users(email) values ('owner@mg.test'),('acc@mg.test'),('cash@mg.test'),('d1@mg.test'),('d2@mg.test'),('carowner@mg.test');
 update public.app_settings set data = '{"name":"شركة التوصيل","expense":100,"sequence10":12}';
 
 select t.fails('signup blocked for unknown email', $$insert into auth.users(email) values ('stranger@x.com')$$, 'غير مسجل');
-select t.eq('auth user linked to member', $$select count(*)::text from public.members where user_id is not null$$, '5');
+select t.eq('auth user linked to member', $$select count(*)::text from public.members where user_id is not null$$, '6');
 select t.eq('numbering assigned on insert', $$select (data->>'number10' ~ '^MG-\d{7}$')::text from public.records where id='s-old-d1'$$, 'true');
 select t.eq('sequence10 stripped from settings', $$select (data ? 'sequence10')::text from public.app_settings$$, 'false');
 select t.eq('driver ids extracted from oils d1/d2', $$select array_to_string(driver_ids, ',') from public.records where id='o1'$$, 'd1,d2');
@@ -73,19 +77,19 @@ reset role;
 
 -- ---------- cashier ----------
 set role authenticated; select t.login('cash@mg.test');
-select t.eq('cashier sees all records', $$select count(*)::text from public.records$$, '9');
+select t.eq('cashier sees all records', $$select count(*)::text from public.records$$, '10');
 select t.ok('cashier adds today shift', format($$select public.save_changes('[{"op":"upsert","kind":"shifts","id":"s-new","data":{"id":"s-new","driver":"d2","car":"c2","date":"%s","cash":300}}]')$$, public.cairo_today()));
-select t.fails('cashier cannot add old-date shift', $$select public.save_changes('[{"op":"upsert","kind":"shifts","id":"s-back","data":{"driver":"d2","date":"2020-01-01","cash":300}}]')$$, 'اليوم فقط');
-select t.fails('cashier cannot edit old shift', $$select public.save_changes('[{"op":"upsert","kind":"shifts","id":"s-old-d1","version":1,"data":{"driver":"d1","date":"2026-12-14","cash":1}}]')$$, 'اليوم فقط');
-select t.fails('cashier cannot post bonus', format($$select public.save_changes('[{"op":"upsert","kind":"transactions","id":"t-b","data":{"driver":"d1","type":"bonus","amount":50,"date":"%s"}}]')$$, public.cairo_today()), 'السلف والتوريد');
+select t.fails('cashier cannot add old-date shift', $$select public.save_changes('[{"op":"upsert","kind":"shifts","id":"s-back","data":{"driver":"d2","date":"2020-01-01","cash":300}}]')$$, 'النهارده بس');
+select t.fails('cashier cannot edit old shift', $$select public.save_changes('[{"op":"upsert","kind":"shifts","id":"s-old-d1","version":1,"data":{"driver":"d1","date":"2026-12-14","cash":1}}]')$$, 'النهارده بس');
+select t.fails('cashier cannot post bonus', format($$select public.save_changes('[{"op":"upsert","kind":"transactions","id":"t-b","data":{"driver":"d1","type":"bonus","amount":50,"date":"%s"}}]')$$, public.cairo_today()), 'ليس لديك صلاحية');
 select t.ok('cashier posts loan', format($$select public.save_changes('[{"op":"upsert","kind":"transactions","id":"t-l","data":{"driver":"d1","type":"loan","amount":50,"date":"%s"}}]')$$, public.cairo_today()));
-select t.fails('cashier cannot touch treasury', format($$select public.save_changes('[{"op":"upsert","kind":"cashMoves18","id":"cm2","data":{"date":"%s","amount":1}}]')$$, public.cairo_today()), 'الكاشير لا يملك');
-select t.fails('cashier cannot delete', $$select public.save_changes('[{"op":"delete","kind":"shifts","id":"s-new","version":1}]')$$, 'الحذف للمالك');
-select t.fails('cashier cannot change settings name', $$select public.save_changes('[]', '{"name":"hack","expense":100}', 2)$$, 'للمالك فقط');
+select t.fails('cashier cannot touch treasury', format($$select public.save_changes('[{"op":"upsert","kind":"cashMoves18","id":"cm2","data":{"date":"%s","amount":1}}]')$$, public.cairo_today()), 'ليس لديك صلاحية');
+select t.fails('cashier cannot delete', $$select public.save_changes('[{"op":"delete","kind":"shifts","id":"s-new","version":1}]')$$, 'للحساب الرئيسي');
+select t.fails('cashier cannot change settings name', $$select public.save_changes('[]', '{"name":"hack","expense":100}', 2)$$, 'للحساب الرئيسي فقط');
 select t.ok('cashier may bump print counter', $$select public.save_changes('[]', '{"name":"شركة التوصيل","expense":100,"printCounts11":{"MG-1":1}}', 2)$$);
-select t.fails('cashier cannot add members', $$insert into public.members(email, role) values ('evil@x.com','owner')$$, 'row-level security');
+select t.fails('cashier cannot add members', $$insert into public.members(email, role) values ('evil@x.com','admin')$$, 'row-level security');
 select t.fails('stale version is a conflict', format($$select public.save_changes('[{"op":"upsert","kind":"shifts","id":"s-today-d1","version":7,"data":{"driver":"d1","date":"%s"}}]')$$, public.cairo_today()), 'CONFLICT');
-select t.fails('partial batch rolls back', format($$select public.save_changes('[{"op":"upsert","kind":"shifts","id":"s-atomic","data":{"driver":"d1","date":"%s"}},{"op":"upsert","kind":"cashMoves18","id":"cm9","data":{"date":"%s"}}]')$$, public.cairo_today(), public.cairo_today()), 'الكاشير لا يملك');
+select t.fails('partial batch rolls back', format($$select public.save_changes('[{"op":"upsert","kind":"shifts","id":"s-atomic","data":{"driver":"d1","date":"%s"}},{"op":"upsert","kind":"cashMoves18","id":"cm9","data":{"date":"%s"}}]')$$, public.cairo_today(), public.cairo_today()), 'ليس لديك صلاحية');
 select t.eq('...and first change of failed batch not saved', $$select count(*)::text from public.records where id='s-atomic'$$, '0');
 reset role;
 
@@ -93,9 +97,9 @@ reset role;
 set role authenticated; select t.login('acc@mg.test');
 select t.ok('accountant posts old-date expense', $$select public.save_changes('[{"op":"upsert","kind":"cashMoves18","id":"cm3","data":{"date":"2026-11-01","amount":10}}]')$$);
 select t.ok('accountant posts bonus', $$select public.save_changes('[{"op":"upsert","kind":"transactions","id":"t-b2","data":{"driver":"d1","type":"bonus","amount":50,"date":"2026-11-02"}}]')$$);
-select t.fails('accountant cannot delete', $$select public.save_changes('[{"op":"delete","kind":"cashMoves18","id":"cm3","version":1}]')$$, 'الحذف للمالك');
-select t.fails('accountant cannot edit system images', $$select public.save_changes('[{"op":"upsert","kind":"$imagePool37","id":"value","data":{}}]')$$, 'للمالك فقط');
-select t.eq('accountant reads audit', $$select (count(*) > 0)::text from public.audit_log$$, 'true');
+select t.fails('accountant cannot delete', $$select public.save_changes('[{"op":"delete","kind":"cashMoves18","id":"cm3","version":1}]')$$, 'للحساب الرئيسي');
+select t.fails('accountant cannot edit system images', $$select public.save_changes('[{"op":"upsert","kind":"$imagePool37","id":"value","data":{}}]')$$, 'للحساب الرئيسي فقط');
+select t.eq('accountant cannot read audit (main account only)', $$select (count(*) > 0)::text from public.audit_log$$, 'false');
 select t.fails('audit is append-only', $$delete from public.audit_log$$, 'permission denied');
 reset role;
 
@@ -106,10 +110,10 @@ select t.fails('closed period blocks owner edit', $$select public.save_changes('
 select t.fails('closed period blocks moving a record out of it', $$select public.save_changes('[{"op":"upsert","kind":"cashMoves18","id":"cm3","version":1,"data":{"date":"2026-12-10","amount":10}}]')$$, 'الفترة مقفلة');
 select t.ok('owner edits car (not period locked)', $$select public.save_changes('[{"op":"upsert","kind":"cars","id":"c1","version":1,"data":{"id":"c1","plate":"أ ب ج 123","name":"تويوتا كورولا"}}]')$$);
 select t.ok('owner deletes a record', $$select public.save_changes('[{"op":"delete","kind":"shifts","id":"s-new","version":1}]')$$);
-select t.ok('owner adds a member', $$insert into public.members(email, role) values ('New.Cashier@MG.test ', 'cashier')$$);
+select t.ok('owner adds a member', $$insert into public.members(email, role) values ('New.Cashier@MG.test ', 'accountant')$$);
 select t.eq('member email normalised', $$select count(*)::text from public.members where email='new.cashier@mg.test'$$, '1');
 select t.fails('driver member needs existing driver', $$insert into public.members(email, role, driver_id) values ('d9@mg.test','driver','nope')$$, 'السائق المختار غير موجود');
-select t.fails('cannot remove last owner', $$update public.members set active=false where email='owner@mg.test'$$, 'مالك واحد');
+select t.fails('cannot remove last owner', $$update public.members set active=false where email='owner@mg.test'$$, 'حساب رئيسي واحد');
 select t.eq('audit records who did it', $$select email from public.audit_log where kind='cars' and op='update' limit 1$$, 'owner@mg.test');
 reset role;
 
@@ -117,6 +121,46 @@ select t.eq('deactivated driver loses access', $$select 'x'$$, 'x');
 update public.members set active = false where email = 'd2@mg.test';
 set role authenticated; select t.login('d2@mg.test');
 select t.eq('...sees nothing', $$select count(*)::text from public.records$$, '0');
+reset role;
+
+-- ---------- car owner ----------
+insert into public.owner_statements(owner_id, data) values ('o1', '{"profit":100}'), ('o2', '{"profit":999}');
+set role authenticated; select t.login('carowner@mg.test');
+select t.eq('car owner sees no raw records', $$select count(*)::text from public.records$$, '0');
+select t.eq('car owner reads only his statement', $$select string_agg(owner_id, ',') from public.owner_statements$$, 'o1');
+select t.fails('car owner cannot write', $$select public.save_changes('[{"op":"upsert","kind":"cars","id":"cx","data":{}}]')$$, 'row-level security|صلاحية');
+select t.eq('load_state carries owner id', $$select public.load_state()->'me'->>'ownerId'$$, 'o1');
+reset role;
+set role authenticated; select t.login('cash@mg.test');
+select t.fails('limited accountant cannot add car', $$select public.save_changes('[{"op":"upsert","kind":"cars","id":"cy","data":{}}]')$$, 'ليس لديك صلاحية');
+select t.fails('limited accountant cannot change loan to bonus', format($$select public.save_changes('[{"op":"upsert","kind":"transactions","id":"t-l","version":1,"data":{"driver":"d1","type":"bonus","amount":50,"date":"%s"}}]')$$, public.cairo_today()), 'ليس لديك صلاحية');
+select t.ok('daily report from any staff, any date', $$select public.save_changes('[{"op":"upsert","kind":"dailyReports","id":"dr1","data":{"date":"2020-01-01"}}]')$$);
+reset role;
+set role authenticated; select t.login('acc@mg.test');
+select t.ok('full accountant edits past shift', $$select public.save_changes('[{"op":"upsert","kind":"shifts","id":"s-old-d1","version":1,"data":{"driver":"d1","car":"c1","date":"2026-12-01","cash":600}}]')$$);
+select t.fails('accountant cannot manage members', $$insert into public.members(email, role) values ('x@y.test','admin')$$, 'row-level security');
+reset role;
+
+-- ---------- offline sync ----------
+set role authenticated; select t.login('acc@mg.test');
+select t.eq('first op applies', format($$select (public.save_changes('[{"op":"upsert","kind":"transactions","id":"op-1","data":{"driver":"d2","type":"loan","amount":10,"date":"%s"}}]', null, null, '11111111-1111-1111-1111-111111111111'))->>'replayed'$$, public.cairo_today()), null);
+select t.eq('same op replayed, not applied twice', format($$select (public.save_changes('[{"op":"upsert","kind":"transactions","id":"op-1","data":{"driver":"d2","type":"loan","amount":10,"date":"%s"}}]', null, null, '11111111-1111-1111-1111-111111111111'))->>'replayed'$$, public.cairo_today()), 'true');
+select t.eq('...still one record', $$select count(*)::text from public.records where id='op-1'$$, '1');
+select t.eq('sync_since returns recent change', $$select (public.sync_since(now() - interval '1 hour')->'records' @> '[{"id":"op-1"}]')::text$$, 'true');
+select t.eq('sync_since future is empty', $$select jsonb_array_length(public.sync_since(now() + interval '1 hour')->'records')::text$$, '0');
+select t.ok('first payout to driver', format($$select public.save_changes('[{"op":"upsert","kind":"transactions","id":"pay-1","data":{"driver":"d2","type":"payment","amount":100,"date":"%s"}}]', null, null, null, now() - interval '1 day')$$, public.cairo_today()));
+select t.fails('second offline payout for same driver is a conflict', format($$select public.save_changes('[{"op":"upsert","kind":"transactions","id":"pay-2","data":{"driver":"d2","type":"payment","amount":100,"date":"%s"}}]', null, null, null, now() - interval '1 day')$$, public.cairo_today()), 'CONFLICT');
+select t.ok('online payout (pulled after) is fine', format($$select public.save_changes('[{"op":"upsert","kind":"transactions","id":"pay-3","data":{"driver":"d2","type":"payment","amount":100,"date":"%s"}}]', null, null, null, now() + interval '1 second')$$, public.cairo_today()));
+select t.ok('first visa collection', $$select public.save_changes('[{"op":"upsert","kind":"visa","id":"v1","data":{"date":"2026-12-10","shiftIds":["s-today-d2"],"fee":0}}]')$$);
+select t.fails('same shift collected twice', $$select public.save_changes('[{"op":"upsert","kind":"visa","id":"v2","data":{"date":"2026-12-10","shiftIds":["s-today-d2"],"fee":0}}]')$$, 'CONFLICT');
+reset role;
+set role authenticated; select t.login('owner@mg.test');
+select t.ok('admin deletes', $$select public.save_changes('[{"op":"delete","kind":"transactions","id":"op-1","version":1}]')$$);
+select t.eq('deletion shows in sync_since', $$select (public.sync_since(now() - interval '1 hour')->'deleted' @> '[{"id":"op-1"}]')::text$$, 'true');
+reset role;
+set role authenticated; select t.login('d1@mg.test');
+select t.eq('driver sync_since only his rows', $$select coalesce(bool_and(e->'data'->>'driver' = 'd1' or e->>'kind' = 'drivers'), true)::text from jsonb_array_elements(public.sync_since('2000-01-01')->'records') e$$, 'true');
+select t.eq('driver sees no tombstones', $$select jsonb_array_length(public.sync_since('2000-01-01')->'deleted')::text$$, '0');
 reset role;
 
 -- ---------- report ----------
