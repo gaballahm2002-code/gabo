@@ -296,7 +296,8 @@
       } catch (e) {
         if (e.offline) throw e;
         delete outbox.ops[k];
-        if (/^CONFLICT/.test(e.message)) outbox.conflicts.push({ key: k, change: o, error: e.message, at: Date.now() });
+        if (/^CONFLICT/.test(e.message) && !AUTO_SERVER.has(o.kind)) outbox.conflicts.push({ key: k, change: o, error: e.message, at: Date.now() });
+        else if (/^CONFLICT/.test(e.message)) { /* internal record: keep the server's copy */ }
         else say('اتلغت حركة: ' + e.message); // not allowed for this account: undo it
         store.writeOutbox(outbox);
         const s = server.get(k);
@@ -388,6 +389,13 @@
 
   // ---------------- conflicts ----------------
   function conflicts() { return outbox.conflicts.slice(); }
+  // internal bookkeeping (the shared image store) is not something a person can judge: the server copy wins
+  const AUTO_SERVER = new Set(['$imagePool37']);
+  function autoResolve() {
+    let n = 0;
+    for (let i = outbox.conflicts.length - 1; i >= 0; i--) if (AUTO_SERVER.has(outbox.conflicts[i].change.kind)) { resolveConflict(i, 'discard'); n++; }
+    return n;
+  }
   function resolveConflict(i, action) {
     const c = outbox.conflicts[i]; if (!c) return;
     outbox.conflicts.splice(i, 1);
@@ -476,7 +484,15 @@
       me = s.me; numbered = new Set(s.numbered || []); kindLabels = s.kindLabels || {};
       lastPull = s.lastPull; takeServerState({ records: s.records, settings: s.settings });
     };
-    if (fresh) { useSnap(snap); source = 'device'; status.online = navigator.onLine; } // open instantly, catch up after
+    let caughtUp = false;
+    if (fresh) {
+      useSnap(snap); source = 'device'; status.online = navigator.onLine;
+      // online: bring the device copy up to date before showing anything (a few KB); offline or slow: open from the device
+      if (navigator.onLine) {
+        caughtUp = await withTimeout(catchUp(), 6000).then(ok => ok === true, () => false);
+        if (caughtUp) source = 'server';
+      }
+    }
     else {
       try {
         const state = await withTimeout(C.rpc('load_state'), 25000);
@@ -507,7 +523,7 @@
     addEventListener('online', () => { status.online = true; nextTry = 0; flushQueue(); pull(); notify(); });
     addEventListener('offline', () => { status.online = false; notify(); });
     document.addEventListener('visibilitychange', () => { if (!document.hidden) { nextTry = 0; flushQueue(); pull(); } });
-    if (source === 'device' && navigator.onLine) setTimeout(catchUp, 300);
+    if (!caughtUp && source === 'device' && navigator.onLine) setTimeout(catchUp, 300);
     else if (pendingCount()) flushQueue();
     publishSoon();
   }
@@ -528,7 +544,9 @@
       status.online = true;
       await flushQueue();
       await pull();
-    } catch (e) { if (e.offline) { status.online = false; notify(); } else console.warn('[MG] catch up', e); }
+      autoResolve();
+      return status.online && !!status.lastSync;
+    } catch (e) { if (e.offline) { status.online = false; notify(); } else console.warn('[MG] catch up', e); return false; }
   }
   function withTimeout(p, ms) {
     return Promise.race([p, new Promise((_, rej) => setTimeout(() => { const e = Error('timeout'); e.offline = true; rej(e); }, ms))]);

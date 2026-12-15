@@ -144,6 +144,8 @@
   };
 
   // ---------- conflicts review ----------
+  // review window. Its buttons sit in .cf-actions: the app rewrites any .actions box when a window opens,
+  // which used to wipe these buttons and leave the conflict stuck.
   window.cloudConflicts = function () {
     const list = S.conflicts();
     const describe = c => {
@@ -151,13 +153,27 @@
       const bits = [S.kindLabel(c.change.kind), d.date, d.amount != null ? money(d.amount) : '', d.driver ? driverName(d.driver) : ''].filter(Boolean);
       return h(bits.join(' · ')) + (c.change.op === 'delete' ? ' (حذف)' : '');
     };
-    show('حركات محتاجة مراجعة', `<div class="wide">${list.length ? list.map((c, i) => `<div class="note" style="margin-bottom:10px">
+    const all = list.length > 1 ? `<div class="cf-actions" style="margin-bottom:12px">
+      <button type="button" onclick="cloudResolveAll('retry')">اعتمد كل تعديلاتي (${list.length})</button>
+      <button type="button" class="secondary" onclick="cloudResolveAll('discard')">ألغِ الكل وخلّي نسخة السيرفر</button></div>` : '';
+    show('حركات محتاجة مراجعة', `<div class="wide">${all}${list.length ? list.map((c, i) => `<div class="note" style="margin-bottom:10px">
       <b>${describe(c)}</b><br><span style="color:#b84242">${h(c.error.replace(/^CONFLICT:\s*/, ''))}</span><br>
       <small>${new Date(c.at).toLocaleString('en-GB')}</small>
-      <div class="actions"><button type="button" onclick="MGSync.resolveConflict(${i},'retry');modal.close();toast('هتترفع تاني')">اعتمد التعديل بتاعي</button>
-      <button type="button" class="secondary" onclick="MGSync.resolveConflict(${i},'discard');modal.close();toast('اتلغى التعديل وفضلت نسخة السيرفر')">ألغِ تعديلي</button></div></div>`).join('') : '<p>مفيش تعارضات.</p>'}</div>`,
+      <div class="cf-actions"><button type="button" onclick="cloudResolve(${i},'retry')">اعتمد التعديل بتاعي</button>
+      <button type="button" class="secondary" onclick="cloudResolve(${i},'discard')">ألغِ تعديلي</button></div></div>`).join('') : '<p>مفيش تعارضات.</p>'}</div>`,
       () => ({ skipReceipt: true }));
-    const submit = document.querySelector('#form button[type=submit]'); if (submit) submit.hidden = true;
+    // this window only reviews; hide the app's own save/cancel row
+    setTimeout(() => { for (const b of document.querySelectorAll('dialog[open] .actions button')) if (!b.closest('.cf-actions')) b.hidden = true; }, 0);
+  };
+  window.cloudResolve = function (i, action) {
+    S.resolveConflict(i, action);
+    toast(action === 'retry' ? 'هيترفع تاني' : 'اتلغى التعديل وفضلت نسخة السيرفر');
+    if (S.conflicts().length) cloudConflicts(); else modal.close();
+  };
+  window.cloudResolveAll = function (action) {
+    while (S.conflicts().length) S.resolveConflict(0, action);
+    toast(action === 'retry' ? 'كل التعديلات هتترفع تاني' : 'اتلغت كل التعديلات المتعارضة');
+    modal.close();
   };
 
   // ---------- status bar ----------
@@ -167,10 +183,10 @@
     const st = S.status();
     let icon, text, cls;
     if (st.conflicts) { icon = '🟣'; text = `تعارض يحتاج مراجعة (${st.conflicts})`; cls = 'conflict'; }
-    else if (!st.online) { icon = '🟠'; text = 'بدون إنترنت — محفوظ على الجهاز' + (st.pending ? ` (${st.pending} حركة مستنية)` : ''); cls = 'offline'; }
-    else if (st.syncing || st.pending) { icon = '🔵'; text = `جارٍ رفع البيانات (${st.pending})`; cls = 'syncing'; }
-    else if (st.error) { icon = '🔴'; text = 'فشل المزامنة — هنحاول تاني'; cls = 'error'; }
-    else { icon = '🟢'; text = 'متصل — كل البيانات متزامنة'; cls = 'ok'; }
+    else if (!st.online) { icon = '🟠'; text = 'أوفلاين — بيتحفظ على الجهاز' + (st.pending ? ` (${st.pending} حركة هتترفع لما النت يرجع)` : ''); cls = 'offline'; }
+    else if (st.syncing || st.pending) { icon = '🔵'; text = `أونلاين — بيرفع (${st.pending})`; cls = 'syncing'; }
+    else if (st.error) { icon = '🔴'; text = 'فشل الرفع — هنحاول تاني'; cls = 'error'; }
+    else { icon = '🟢'; text = 'أونلاين — كله محفوظ على السيرفر'; cls = 'ok'; }
     const last = st.lastSync ? new Date(st.lastSync).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' }) : '—';
     bar.className = cls;
     bar.innerHTML = `<span>${icon} ${text}</span><span class="sb-meta">آخر مزامنة ${last}</span>
@@ -264,7 +280,12 @@
     for (const [k, v] of Object.entries(db.imagePool37 || {})) if (v === old) db.imagePool37[k] = small;
     persist('تصغير صورة الشعار لتسريع البرنامج');
   }
-  setTimeout(() => shrinkLogo().catch(e => console.warn('[MG] logo', e)), 2500);
+  // only once this device has caught up with the server (another device may have done it already)
+  (function waitThenShrink(n) {
+    const st = S.status();
+    if (st.online && st.lastSync && !st.pending && !st.syncing) shrinkLogo().catch(e => console.warn('[MG] logo', e));
+    else if (n < 40) setTimeout(() => waitThenShrink(n + 1), 3000);
+  })(0);
 
   // ---------- send a shift to its driver on WhatsApp (image + text) ----------
   function shiftReport(id) {
