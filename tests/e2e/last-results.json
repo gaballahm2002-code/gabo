@@ -80,7 +80,7 @@
     "online": true,
     "syncing": true,
     "error": "",
-    "lastSync": 1797287755907,
+    "lastSync": 1797296985130,
     "pending": 0,
     "conflicts": 1,
     "inflight": false
@@ -215,7 +215,7 @@
   "ok": true,
   "detail": {
    "due": "1,083.92 ج",
-   "note": "🟠 بدون إنترنت — بتشوف آخر نسخة اتحملت 15/12/2026, 00:36:10"
+   "note": "🟠 بدون إنترنت — بتشوف آخر نسخة اتحملت 15/12/2026, 03:09:59"
   }
  },
  {
@@ -233,6 +233,27 @@
   "detail": {
    "page": "handovers",
    "navText": "🚘 التشغيل\nفتح وتسليم ورديةإيراد الوردياتالعقود\n💵 المرتبات\n📝 المسودات"
+  }
+ },
+ {
+  "name": "shifts page has a WhatsApp button per shift",
+  "ok": true,
+  "detail": 40
+ },
+ {
+  "name": "WhatsApp report: image + text with revenue, expenses, net, driver and company shares",
+  "ok": true,
+  "detail": {
+   "img": true,
+   "link": "https://wa.me/?text=*%D8%B4%D8%B1%D9%83%"
+  }
+ },
+ {
+  "name": "hide numbers is instant and sends nothing to the server",
+  "ok": true,
+  "detail": {
+   "ms": 38.29999999998836,
+   "hidden": true
   }
  }
 ]

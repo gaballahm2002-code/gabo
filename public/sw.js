@@ -1,7 +1,7 @@
 /* MG Fleet — service worker: keeps the app's files on the device so it opens without internet.
  * Pages and scripts: network first (fresh version when online), cached copy when offline.
  * Data never goes through this cache; it is stored encrypted by the app itself. */
-const VERSION = 'mg-fleet-v2';
+const VERSION = 'mg-fleet-v3';
 const SHELL = ['/', '/login', '/driver', '/owner', '/manifest.webmanifest',
   '/css/app.css', '/css/cloud.css', '/js/cloud.js', '/js/store.js', '/js/bridge.js', '/js/post.js',
   '/js/app.js', '/js/portal.js', '/css/portal.css', '/js/vendor-jszip.js', '/js/vendor-pdflib.js', '/icons/icon-192.png', '/icons/icon-512.png',

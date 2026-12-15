@@ -19,19 +19,22 @@
 
   const SKIP = new Set(['version', 'settings', 'audit', 'changeLog']);
   const OBJECT_KEYS = ['imagePool37', 'deviceConfirmations'];
-  const LOCAL_ONLY_SETTINGS = ['sequence10', 'users26'];
+  const LOCAL_ONLY_SETTINGS = ['sequence10', 'users26', 'hideDashboard32'];
+  const DEVICE_SETTINGS = ['hideDashboard32']; // kept per device, never uploaded
   const NON_ADMIN_SETTINGS = ['printCounts11'];
   const DEVICE = localStorage.getItem('mgDeviceId') || (() => {
     const id = crypto.randomUUID(); localStorage.setItem('mgDeviceId', id); return id; })();
 
   const store = MGStore.create(session.user_id || session.email);
+  if (!session.user_id) { C.logout('سجّل الدخول مرة تانية', true); return; }
   MGStore.persist();
 
   // ---------------- state ----------------
   let me = null, numbered = new Set(), kindLabels = {};
-  const server = new Map();   // key -> {kind,id,version,json,data}  last confirmed by the server
+  const server = new Map();   // key -> {kind,id,version,data}  last confirmed by the server
   let serverSettings = { data: {}, version: 1 };
-  let outbox = store.readOutbox(); // {ops:{key:{kind,id,op,base,data}}, settings, inflight, conflicts}
+  let outbox = store.readOutbox(); // {ops:{key:{kind,id,op,base,data,at}}, settings:{patch,remove}, inflight, conflicts}
+  if (outbox.settings && !outbox.settings.patch) outbox.settings = null; // older format
   let lastPull = null;        // server time of the last successful pull
   let revision = 1;
   const status = { online: navigator.onLine, syncing: false, error: '', lastSync: null };
@@ -44,23 +47,31 @@
     if (v && typeof v === 'object') { const o = {}; for (const k of Object.keys(v).sort()) o[k] = sortKeys(v[k]); return o; }
     return v;
   }
-  const settingsForCloud = s => { const c = Object.assign({}, s); LOCAL_ONLY_SETTINGS.forEach(k => delete c[k]); return c; };
   const pendingCount = () => Object.keys(outbox.ops).length + (outbox.settings ? 1 : 0);
   function notify() { for (const f of listeners) { try { f(); } catch {} } }
+  const say = m => { try { toast(m); } catch { console.warn(m); } };
 
-  // ---------------- view = server + outbox ----------------
-  const view = new Map(); // key -> canonical json the app currently holds
-  function rebuildView(dbObj) {
+  // ---------------- what the app currently holds ----------------
+  const view = new Map();        // key -> JSON text of the record as the app has it
+  let settingsView = new Map();  // settings key -> JSON text
+  function rememberView(dbObj) {
     view.clear();
     for (const [k, v] of Object.entries(dbObj)) {
       if (SKIP.has(k)) continue;
-      if (Array.isArray(v)) for (const x of v) { if (x && typeof x.id === 'string') view.set(key(k, x.id), canon(x)); }
-      else if (OBJECT_KEYS.includes(k)) view.set(key('$' + k, 'value'), canon(v));
+      if (Array.isArray(v)) for (const x of v) { if (x && typeof x.id === 'string') view.set(key(k, x.id), JSON.stringify(x)); }
+      else if (OBJECT_KEYS.includes(k)) view.set(key('$' + k, 'value'), JSON.stringify(v));
     }
+    settingsView = new Map(Object.entries(dbObj.settings || {}).map(([k, v]) => [k, JSON.stringify(v)]));
   }
+  function currentSettings() {
+    const d = Object.assign({}, serverSettings.data);
+    if (outbox.settings) { for (const k of outbox.settings.remove) delete d[k]; Object.assign(d, outbox.settings.patch); }
+    return d;
+  }
+  function deviceSettings() { try { return JSON.parse(localStorage.getItem(store.ns + ':look') || '{}'); } catch { return {}; } }
 
   function buildDb() {
-    const d = { version: 1, settings: Object.assign({}, serverSettings.data),
+    const d = { version: 1, settings: currentSettings(),
       cars: [], drivers: [], shifts: [], transactions: [], oils: [], visa: [], audit: [], changeLog: [] };
     const rows = new Map();
     for (const [k, r] of server) rows.set(k, { kind: r.kind, id: r.id, data: r.data });
@@ -68,15 +79,13 @@
       if (o.op === 'delete') rows.delete(k); else rows.set(k, { kind: o.kind, id: o.id, data: o.data });
     }
     for (const r of rows.values()) {
-      if (r.kind[0] === '$') d[r.kind.slice(1)] = r.data;
-      else (d[r.kind] = d[r.kind] || []).push(r.data);
+      const copy = JSON.parse(JSON.stringify(r.data));
+      if (r.kind[0] === '$') d[r.kind.slice(1)] = copy;
+      else (d[r.kind] = d[r.kind] || []).push(copy);
     }
-    if (outbox.settings) Object.assign(d.settings, outbox.settings.data);
     d.settings.sequence10 = 0;
-    if (me.role !== 'admin') {
-      try { Object.assign(d.settings, JSON.parse(localStorage.getItem(store.ns + ':look') || '{}')); } catch {}
-    }
-    rebuildView(d);
+    Object.assign(d.settings, deviceSettings()); // this device's own look and toggles
+    rememberView(d);
     return d;
   }
 
@@ -86,28 +95,31 @@
     if (state.settings) serverSettings = { data: state.settings.data, version: state.settings.version };
   }
   function snapshot() {
-    return { me, numbered: [...numbered], kindLabels, lastPull, settings: serverSettings,
+    return { me, numbered: [...numbered], kindLabels, lastPull, savedAt: Date.now(), settings: serverSettings,
       records: [...server.values()].map(r => ({ kind: r.kind, id: r.id, version: r.version, data: r.data })) };
   }
   let snapTimer = null;
   function saveSnapshotSoon() {
     clearTimeout(snapTimer);
-    snapTimer = setTimeout(() => store.saveSnapshot(snapshot()).catch(e => console.warn('[MG] snapshot', e)), 1500);
+    snapTimer = setTimeout(() => idle(() => store.saveSnapshot(snapshot()).catch(e => console.warn('[MG] snapshot', e))), 4000);
   }
+  const idle = f => (window.requestIdleCallback ? requestIdleCallback(f, { timeout: 5000 }) : setTimeout(f, 200));
 
-  // ---------------- local save (called synchronously by the app) ----------------
+  // ---------------- local save (called synchronously by the app; no network here) ----------------
   function stage(next) {
     let changed = 0;
     const seen = new Set();
     const consider = (kind, id, data) => {
       const k = key(kind, id); seen.add(k);
-      const json = canon(data);
-      if (view.get(k) === json) return;
+      const json = JSON.stringify(data);
+      if (view.get(k) === json) return;               // untouched (cheap check first)
+      view.set(k, json);
       const prev = outbox.ops[k], onServer = server.get(k);
-      if (onServer && canon(onServer.data) === json) delete outbox.ops[k]; // back to the server copy
-      else outbox.ops[k] = { kind, id, op: 'upsert', base: prev ? prev.base : (onServer ? onServer.version : null),
-        data: JSON.parse(JSON.stringify(data)), at: Date.now() };
-      view.set(k, json); changed++;
+      if (onServer && canon(onServer.data) === canon(data)) { if (prev) { delete outbox.ops[k]; changed++; } return; }
+      if (prev && prev.op !== 'delete' && canon(prev.data) === canon(data)) return;
+      outbox.ops[k] = { kind, id, op: 'upsert', base: prev ? prev.base : (onServer ? onServer.version : null),
+        data: JSON.parse(json), at: Date.now() };
+      changed++;
     };
     for (const [k, v] of Object.entries(next)) {
       if (SKIP.has(k)) continue;
@@ -122,27 +134,31 @@
       else delete outbox.ops[k]; // created and removed before reaching the server
       view.delete(k); changed++;
     }
-    // settings
-    const cloud = settingsForCloud(next.settings || {});
-    const current = Object.assign({}, serverSettings.data, outbox.settings ? outbox.settings.data : {});
-    if (me.role === 'admin') {
-      if (canon(cloud) !== canon(serverSettings.data)) { outbox.settings = { data: cloud }; changed++; }
-      else if (outbox.settings) { outbox.settings = null; changed++; }
-    } else {
-      const shared = Object.assign({}, current), look = {};
-      let sharedChanged = false;
-      for (const k of new Set([...Object.keys(current), ...Object.keys(cloud)])) {
-        if (canon(current[k]) === canon(cloud[k])) continue;
-        if (NON_ADMIN_SETTINGS.includes(k)) { shared[k] = cloud[k]; sharedChanged = true; }
-        else look[k] = cloud[k];
+    // settings: only the keys that changed, as a patch
+    const cloud = next.settings || {};
+    const look = deviceSettings();
+    let lookChanged = false;
+    for (const k of new Set([...settingsView.keys(), ...Object.keys(cloud)])) {
+      const json = k in cloud ? JSON.stringify(cloud[k]) : undefined;
+      if (settingsView.get(k) === json) continue;
+      if (json === undefined) settingsView.delete(k); else settingsView.set(k, json);
+      const shared = me.role === 'admin' ? !LOCAL_ONLY_SETTINGS.includes(k) : NON_ADMIN_SETTINGS.includes(k);
+      if (!shared) {
+        if (!LOCAL_ONLY_SETTINGS.includes(k) || DEVICE_SETTINGS.includes(k)) { look[k] = cloud[k]; lookChanged = true; }
+        continue;
       }
-      if (Object.keys(look).length) localStorage.setItem(store.ns + ':look', JSON.stringify(look));
-      if (sharedChanged) { outbox.settings = { data: shared }; changed++; }
+      const s = outbox.settings || { patch: {}, remove: [] };
+      if (json === undefined) { delete s.patch[k]; if (k in serverSettings.data && !s.remove.includes(k)) s.remove.push(k); }
+      else if (k in serverSettings.data && canon(serverSettings.data[k]) === canon(cloud[k])) { delete s.patch[k]; s.remove = s.remove.filter(x => x !== k); }
+      else { s.patch[k] = JSON.parse(json); s.remove = s.remove.filter(x => x !== k); }
+      outbox.settings = Object.keys(s.patch).length || s.remove.length ? s : null;
+      changed++;
     }
+    if (lookChanged) localStorage.setItem(store.ns + ':look', JSON.stringify(look));
     return changed;
   }
 
-  // ---------------- talking to the server ----------------
+  // ---------------- talking to the server (always in the background) ----------------
   function batchFrom(keys) {
     return keys.map(k => {
       const o = outbox.ops[k];
@@ -154,20 +170,20 @@
       return { op: 'upsert', kind: o.kind, id: o.id, version: o.base, data };
     });
   }
-  function settingsArgs() {
-    return outbox.settings ? { p_settings: outbox.settings.data, p_settings_version: serverSettings.version } : {};
-  }
+  const settingsArgs = s => s ? { p_settings_patch: s.patch, p_settings_remove: s.remove.length ? s.remove : null } : {};
   function applyResult(keys, sentOps, sentSettings, res) {
     const byKey = new Map(((res && res.records) || []).map(r => [key(r.kind, r.id), r]));
+    let renumbered = false;
     keys.forEach((k, i) => {
       const r = byKey.get(k), sent = sentOps[i], cur = outbox.ops[k];
       if (!r) return;
       if (r.deleted) server.delete(k);
       else {
-        let data = cur && cur.at === sent.at ? cur.data : sent.data;
-        if (r.number10 && data && typeof data === 'object') {
+        let data = sent.data;
+        if (r.number10 && data && typeof data === 'object' && data.number10 !== r.number10) {
           data = Object.assign({}, data, { number10: r.number10 });
-          patchAppRecord(r.kind, r.id, o => { o.number10 = r.number10; });
+          if (patchAppRecord(r.kind, r.id, o => { o.number10 = r.number10; })) renumbered = true;
+          if (cur && cur.data) cur.data.number10 = r.number10;
         }
         server.set(k, { kind: r.kind, id: r.id, version: r.version, data: JSON.parse(JSON.stringify(data)) });
       }
@@ -175,39 +191,28 @@
       else if (cur && !r.deleted) cur.base = r.version;          // edited again meanwhile: keep, rebased
     });
     if (sentSettings && res && res.settingsVersion) {
-      serverSettings = { data: Object.assign({}, sentSettings.data), version: res.settingsVersion };
+      for (const k of sentSettings.remove) delete serverSettings.data[k];
+      Object.assign(serverSettings.data, sentSettings.patch);
+      serverSettings.version = res.settingsVersion;
       if (outbox.settings === sentSettings) outbox.settings = null;
     }
     store.writeOutbox(outbox);
+    if (renumbered) syncAppBaseline();
     saveSnapshotSoon();
   }
   function patchAppRecord(kind, id, fn) {
     try {
-      /* global db */
       const list = kind[0] === '$' ? null : db[kind];
       const row = list && list.find(x => x.id === id);
-      if (row) { fn(row); view.set(key(kind, id), canon(row)); }
+      if (row) { fn(row); view.set(key(kind, id), JSON.stringify(row)); return true; }
     } catch {}
+    return false;
   }
 
-  // synchronous path: used right after a save when online and nothing older is waiting
-  function flushNowSync(keys) {
-    const ops = keys.map(k => outbox.ops[k]);
-    const sentSettings = outbox.settings;
-    const opId = crypto.randomUUID();
-    outbox.inflight = { opId, keys, ats: ops.map(o => o.at), at: Date.now() };
-    store.writeOutbox(outbox);
-    const res = C.rpcSync('save_changes', Object.assign({ p_changes: batchFrom(keys), p_op_id: opId,
-      p_since: lastPull, p_device: DEVICE }, settingsArgs()));
-    outbox.inflight = null;
-    applyResult(keys, ops, sentSettings, res);
-    status.lastSync = Date.now(); status.error = '';
-  }
-
-  // asynchronous queue sender with retry/backoff
-  let backoff = 0, nextTry = 0;
-  async function flushQueue() {
-    if (status.syncing || !pendingCount() || Date.now() < nextTry) return;
+  let backoff = 0, nextTry = 0, flushing = null;
+  function flushQueue() { if (!flushing) flushing = doFlush().finally(() => { flushing = null; }); return flushing; }
+  async function doFlush() {
+    if (!pendingCount() || Date.now() < nextTry) return;
     status.syncing = true; notify();
     try {
       while (pendingCount()) {
@@ -225,7 +230,7 @@
         const ops = keys.map((k, i) => Object.assign({}, outbox.ops[k], { at: ats[i] })), sentSettings = outbox.settings;
         try {
           const res = await C.rpc('save_changes', Object.assign({ p_changes: batchFrom(keys), p_op_id: opId,
-            p_since: lastPull, p_device: DEVICE }, settingsArgs()));
+            p_since: lastPull, p_device: DEVICE }, settingsArgs(sentSettings)));
           outbox.inflight = null;
           applyResult(keys, ops, sentSettings, res);
           status.online = true; status.error = ''; status.lastSync = Date.now(); backoff = 0;
@@ -237,36 +242,35 @@
       }
       await pull();
     } catch (e) {
-      if (e.offline) { status.online = false; } else status.error = e.message;
+      if (e.offline) status.online = false; else status.error = e.message;
       backoff = Math.min(backoff ? backoff * 2 : 5000, 300000); nextTry = Date.now() + backoff;
     } finally { status.syncing = false; notify(); }
   }
   async function isolate(keys) {
     for (const k of keys) {
       const o = outbox.ops[k]; if (!o) continue;
-      const opId = crypto.randomUUID();
       try {
-        const res = await C.rpc('save_changes', { p_changes: batchFrom([k]), p_op_id: opId, p_since: lastPull, p_device: DEVICE });
+        const res = await C.rpc('save_changes', { p_changes: batchFrom([k]), p_op_id: crypto.randomUUID(), p_since: lastPull, p_device: DEVICE });
         applyResult([k], [o], null, res);
       } catch (e) {
         if (e.offline) throw e;
-        outbox.conflicts.push({ key: k, change: o, error: e.message, at: Date.now() });
         delete outbox.ops[k];
+        if (/^CONFLICT/.test(e.message)) outbox.conflicts.push({ key: k, change: o, error: e.message, at: Date.now() });
+        else say('اتلغت حركة: ' + e.message); // not allowed for this account: undo it
         store.writeOutbox(outbox);
-        // show the server's version again in the app
         const s = server.get(k);
         if (s) replaceAppRecord(s.kind, s.id, s.data); else removeAppRecord(o.kind, o.id);
       }
     }
     if (outbox.settings) {
+      const sent = outbox.settings;
       try {
-        const sent = outbox.settings;
-        const res = await C.rpc('save_changes', Object.assign({ p_changes: [], p_op_id: crypto.randomUUID() }, settingsArgs()));
+        const res = await C.rpc('save_changes', Object.assign({ p_changes: [], p_op_id: crypto.randomUUID() }, settingsArgs(sent)));
         applyResult([], [], sent, res);
       } catch (e) {
         if (e.offline) throw e;
-        outbox.conflicts.push({ key: 'settings', change: { kind: 'settings', id: '1', data: outbox.settings.data }, error: e.message, at: Date.now() });
         outbox.settings = null; store.writeOutbox(outbox);
+        say('اتلغى تعديل الإعدادات: ' + e.message);
       }
     }
     scheduleRender();
@@ -285,44 +289,43 @@
         if (cur && cur.version >= r.version) continue;
         server.set(k, { kind: r.kind, id: r.id, version: r.version, data: r.data });
         if (outbox.ops[k]) continue; // our pending change wins locally; the server will judge it
-        replaceAppRecord(r.kind, r.id, r.data); touched++;
+        replaceAppRecord(r.kind, r.id, r.data, true); touched++;
       }
       for (const d of res.deleted || []) {
         const k = key(d.kind, d.id);
         if (!server.has(k)) continue;
         server.delete(k);
-        if (!outbox.ops[k]) { removeAppRecord(d.kind, d.id); touched++; }
+        if (!outbox.ops[k]) { removeAppRecord(d.kind, d.id, true); touched++; }
       }
       if (res.settings && res.settings.version > serverSettings.version) {
         serverSettings = { data: res.settings.data, version: res.settings.version };
-        if (!outbox.settings) { try { Object.assign(db.settings, res.settings.data); touched++; } catch {} }
+        if (!outbox.settings && appReady()) { Object.assign(db.settings, res.settings.data, deviceSettings()); touched++; }
       }
       lastPull = res.now; status.online = true; status.lastSync = Date.now();
-      if (touched) { saveSnapshotSoon(); scheduleRender(); }
-      else saveSnapshotSoon();
+      if (touched && appReady()) { syncAppBaseline(); scheduleRender(); }
+      if (touched) saveSnapshotSoon();
     } catch (e) {
       if (e.offline) status.online = false; else status.error = e.message;
     } finally { pulling = false; notify(); }
   }
-  function replaceAppRecord(kind, id, data) {
-    try {
-      const copy = JSON.parse(JSON.stringify(data));
-      if (kind[0] === '$') db[kind.slice(1)] = copy;
-      else {
-        const list = db[kind] = db[kind] || [];
-        const i = list.findIndex(x => x.id === id);
-        if (i >= 0) list[i] = copy; else list.push(copy);
-      }
-      view.set(key(kind, id), canon(copy));
-      syncAppBaseline();
-    } catch {}
+  const appReady = () => { try { return typeof db === 'object' && db && typeof unlocked !== 'undefined'; } catch { return false; } };
+  function replaceAppRecord(kind, id, data, batch) {
+    if (!appReady()) return;
+    const copy = JSON.parse(JSON.stringify(data));
+    if (kind[0] === '$') db[kind.slice(1)] = copy;
+    else {
+      const list = db[kind] = db[kind] || [];
+      const i = list.findIndex(x => x.id === id);
+      if (i >= 0) list[i] = copy; else list.push(copy);
+    }
+    view.set(key(kind, id), JSON.stringify(copy));
+    if (!batch) syncAppBaseline();
   }
-  function removeAppRecord(kind, id) {
-    try {
-      if (kind[0] !== '$' && db[kind]) db[kind] = db[kind].filter(x => x.id !== id);
-      view.delete(key(kind, id));
-      syncAppBaseline();
-    } catch {}
+  function removeAppRecord(kind, id, batch) {
+    if (!appReady()) return;
+    if (kind[0] !== '$' && db[kind]) db[kind] = db[kind].filter(x => x.id !== id);
+    view.delete(key(kind, id));
+    if (!batch) syncAppBaseline();
   }
   function syncAppBaseline() {
     // the app compares its data with `saved10` to find what changed; keep them in step
@@ -346,19 +349,19 @@
   function resolveConflict(i, action) {
     const c = outbox.conflicts[i]; if (!c) return;
     outbox.conflicts.splice(i, 1);
-    if (action === 'retry' && c.key !== 'settings') {
+    if (action === 'retry') {
       const s = server.get(c.key);
       outbox.ops[c.key] = Object.assign({}, c.change, { base: s ? s.version : null, at: Date.now() });
       if (c.change.op !== 'delete') replaceAppRecord(c.change.kind, c.change.id, c.change.data);
       else removeAppRecord(c.change.kind, c.change.id);
     }
     store.writeOutbox(outbox);
-    scheduleRender(); notify(); flushQueue();
+    scheduleRender(); notify(); nextTry = 0; flushQueue();
   }
 
   // ---------------- statements for drivers and car owners ----------------
   let publishTimer = null, published = new Map();
-  function publishSoon() { clearTimeout(publishTimer); publishTimer = setTimeout(publish, 2500); }
+  function publishSoon() { clearTimeout(publishTimer); publishTimer = setTimeout(() => idle(publish), 4000); }
   async function publish() {
     if (!status.online || !me || me.role === 'driver' || me.role === 'owner') return;
     try {
@@ -427,40 +430,64 @@
 
   // ---------------- boot: get the data, then start the app ----------------
   async function boot() {
-    let state = null, source = 'server';
-    try {
-      state = await withTimeout(C.rpc('load_state'), 15000);
-      if (!state.me) { C.logout('هذا الحساب غير مفعّل؛ تواصل مع الإدارة', true); return; }
-      me = state.me;
-      const rules = await C.request('GET', '/rest/v1/kind_rules?select=kind,label,numbered');
-      numbered = new Set(rules.filter(r => r.numbered).map(r => r.kind));
-      kindLabels = Object.fromEntries(rules.map(r => [r.kind, r.label]));
-      takeServerState(state);
-      const pullNow = await C.rpc('sync_since', { p_since: new Date(Date.now() + 3600e3).toISOString() });
-      lastPull = pullNow.now; status.online = true; status.lastSync = Date.now();
-      store.saveSnapshot(snapshot()).catch(e => console.warn('[MG] snapshot', e));
-    } catch (e) {
-      if (!e.offline) return fatal(e.message);
-      const snap = await store.loadSnapshot().catch(() => null);
-      if (!snap) return fatal('مفيش اتصال بالإنترنت، ومفيش نسخة محفوظة على الجهاز ده لسه. افتح البرنامج مرة واحدة وإنت متصل.');
-      if (!C.offlineAllowed()) return fatal('آخر تسجيل دخول مؤكد على الجهاز ده عدى عليه أكتر من 30 يوم. اتصل بالإنترنت وسجّل الدخول.');
-      me = snap.me; numbered = new Set(snap.numbered || []); kindLabels = snap.kindLabels || {};
-      lastPull = snap.lastPull;
-      takeServerState({ records: snap.records, settings: snap.settings });
-      status.online = false; source = 'device';
+    let source = 'server';
+    const snap = await store.loadSnapshot().catch(() => null);
+    const fresh = snap && snap.me && snap.records && snap.savedAt && Date.now() - snap.savedAt < 7 * 86400000;
+    const useSnap = s => {
+      me = s.me; numbered = new Set(s.numbered || []); kindLabels = s.kindLabels || {};
+      lastPull = s.lastPull; takeServerState({ records: s.records, settings: s.settings });
+    };
+    if (fresh) { useSnap(snap); source = 'device'; status.online = navigator.onLine; } // open instantly, catch up after
+    else {
+      try {
+        const state = await withTimeout(C.rpc('load_state'), 25000);
+        if (!state.me) { C.logout('هذا الحساب غير مفعّل؛ تواصل مع الإدارة', true); return; }
+        me = state.me;
+        await loadRules();
+        takeServerState(state);
+        const pullNow = await C.rpc('sync_since', { p_since: new Date(Date.now() + 3600e3).toISOString() });
+        lastPull = pullNow.now; status.online = true; status.lastSync = Date.now();
+        store.saveSnapshot(snapshot()).catch(e => console.warn('[MG] snapshot', e));
+      } catch (e) {
+        if (!e.offline) return fatal(e.message);
+        if (!snap) return fatal('مفيش اتصال بالإنترنت، ومفيش نسخة محفوظة على الجهاز ده لسه. افتح البرنامج مرة واحدة وإنت متصل.');
+        useSnap(snap); status.online = false; source = 'device';
+      }
     }
+    if (!C.offlineAllowed() && source === 'device' && !navigator.onLine)
+      return fatal('آخر تسجيل دخول مؤكد على الجهاز ده عدى عليه أكتر من 30 يوم. اتصل بالإنترنت وسجّل الدخول.');
     if (me.role === 'driver') { location.replace('/driver'); return; }
     if (me.role === 'owner') { location.replace('/owner'); return; }
     window.MGCloud.me = me;
     window.MGCloud.source = source;
     for (const src of ['/js/vendor-jszip.js', '/js/vendor-pdflib.js', '/js/app.js', '/js/post.js']) await loadScript(src);
     setInterval(() => { if (navigator.onLine) flushQueue(); }, 5000);
-    setInterval(() => { if (navigator.onLine && !pendingCount()) pull(); }, 10000);
+    setInterval(() => { if (navigator.onLine && !pendingCount() && !document.hidden) pull(); }, 15000);
     addEventListener('online', () => { status.online = true; nextTry = 0; flushQueue(); pull(); notify(); });
     addEventListener('offline', () => { status.online = false; notify(); });
     document.addEventListener('visibilitychange', () => { if (!document.hidden) { nextTry = 0; flushQueue(); pull(); } });
-    if (pendingCount()) flushQueue();
+    if (source === 'device' && navigator.onLine) setTimeout(catchUp, 300);
+    else if (pendingCount()) flushQueue();
     publishSoon();
+  }
+  async function loadRules() {
+    const rules = await C.request('GET', '/rest/v1/kind_rules?select=kind,label,numbered');
+    numbered = new Set(rules.filter(r => r.numbered).map(r => r.kind));
+    kindLabels = Object.fromEntries(rules.map(r => [r.kind, r.label]));
+  }
+  // opened from the device copy: confirm the account and fetch what changed meanwhile
+  async function catchUp() {
+    try {
+      const rows = await C.request('GET', '/rest/v1/members?select=email,role,driver_id,owner_id,grants,display_name,active&user_id=eq.' + encodeURIComponent((C.getSession() || {}).user_id || ''));
+      const m = rows[0];
+      if (!m || !m.active) return C.logout('هذا الحساب غير مفعّل؛ تواصل مع الإدارة', true);
+      const nowMe = { email: m.email, role: m.role, driverId: m.driver_id, ownerId: m.owner_id, grants: m.grants, name: m.display_name };
+      if (canon(nowMe) !== canon(me)) { me = nowMe; await store.saveSnapshot(snapshot()); return location.reload(); }
+      await loadRules();
+      status.online = true;
+      await flushQueue();
+      await pull();
+    } catch (e) { if (e.offline) { status.online = false; notify(); } else console.warn('[MG] catch up', e); }
   }
   function withTimeout(p, ms) {
     return Promise.race([p, new Promise((_, rej) => setTimeout(() => { const e = Error('timeout'); e.offline = true; rej(e); }, ms))]);
@@ -486,27 +513,20 @@
   let firstDb = null;
 
   function write(body) {
-    const next = JSON.parse(body);
-    const before = JSON.stringify(outbox);
-    const queuedBefore = Object.keys(outbox.ops).length || !!outbox.inflight;
+    let next;
+    try { next = (typeof db === 'object' && db) ? db : JSON.parse(body); } catch { next = JSON.parse(body); }
+    const before = JSON.stringify(outbox), lookBefore = localStorage.getItem(store.ns + ':look');
     const changed = stage(next);
     if (!changed) return revision;
-    try { store.writeOutbox(outbox); }
-    catch (e) { outbox = JSON.parse(before); rebuildView(JSON.parse(body)); throw e; }
-    // online and nothing older waiting: confirm with the server right away
-    if (!queuedBefore && navigator.onLine && status.online) {
-      const keys = Object.keys(outbox.ops);
-      try { flushNowSync(keys); }
-      catch (e) {
-        if (!e.offline) { // refused by the server: undo locally, the app shows the reason
-          outbox = JSON.parse(before); store.writeOutbox(outbox);
-          rebuildView(buildDb());
-          throw e;
-        }
-        // no answer: it may or may not have arrived. Keep the batch and its id for a safe retry.
-        status.online = false;
-      }
-    } else setTimeout(flushQueue, 0);
+    try { store.writeOutbox(outbox); } // confirmed on this device before the app shows success
+    catch (e) {
+      outbox = JSON.parse(before);
+      if (lookBefore === null) localStorage.removeItem(store.ns + ':look'); else localStorage.setItem(store.ns + ':look', lookBefore);
+      rememberView(buildDb());
+      throw e;
+    }
+    nextTry = 0;
+    setTimeout(flushQueue, 0); // upload in the background
     notify(); saveSnapshotSoon(); publishSoon();
     return ++revision;
   }

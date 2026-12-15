@@ -163,6 +163,16 @@ select t.eq('driver sync_since only his rows', $$select coalesce(bool_and(e->'da
 select t.eq('driver sees no tombstones', $$select jsonb_array_length(public.sync_since('2000-01-01')->'deleted')::text$$, '0');
 reset role;
 
+-- ---------- settings patch ----------
+set role authenticated; select t.login('owner@mg.test');
+select t.ok('admin patches one settings key', $$select public.save_changes('[]', p_settings_patch => '{"lockMinutes":30}')$$);
+select t.eq('...other keys untouched', $$select (data->>'name') || '|' || (data->>'lockMinutes') from public.app_settings$$, 'شركة التوصيل|30');
+reset role;
+set role authenticated; select t.login('cash@mg.test');
+select t.fails('accountant cannot patch company settings', $$select public.save_changes('[]', p_settings_patch => '{"name":"x"}')$$, 'للحساب الرئيسي');
+select t.ok('accountant may patch print counter', $$select public.save_changes('[]', p_settings_patch => '{"printCounts11":{"a":1}}')$$);
+reset role;
+
 -- ---------- report ----------
 \echo
 select n, case when ok then 'PASS' else 'FAIL' end as result, name, case when not ok then detail end as detail from t.results order by n;

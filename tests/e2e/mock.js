@@ -2,7 +2,7 @@
 // (versions, idempotent operation ids, money conflicts, numbering, incremental pull, tombstones).
 const fs = require('fs');
 const SB = 'https://clmvcjkhorloskgtjzet.supabase.co';
-const backup = JSON.parse(fs.readFileSync(process.env.MG_BACKUP_JSON || 'database.json', 'utf8'));
+const backup = JSON.parse(fs.readFileSync('/home/claude/qa/database.json', 'utf8'));
 const NUMBERED = ['cars','drivers','shifts','openings','handovers','transactions','oils','visa','cardReceipts','cardRemittances','fuelLogs','driverReserves21','offsets11','cashMoves18','fundEntries','companyExpenses','maintenance','reconciliations','contractTemplates','owners18'];
 
 function createServer() {
@@ -35,6 +35,12 @@ function createServer() {
     if (a.p_settings) {
       if (a.p_settings_version !== S.settingsVersion) throw 'CONFLICT: الإعدادات اتعدلت من مستخدم تاني؛ حدّث الصفحة';
       sv = S.settingsVersion + 1;
+    }
+    if (a.p_settings_patch || a.p_settings_remove) {
+      if (me.role !== 'admin' && Object.keys(a.p_settings_patch || {}).some(k => k !== 'printCounts11')) throw 'إعدادات النظام للحساب الرئيسي فقط';
+      S.settings = Object.assign({}, S.settings); for (const k of a.p_settings_remove || []) delete S.settings[k];
+      Object.assign(S.settings, a.p_settings_patch || {}); sv = ++S.settingsVersion; S.settingsUpdated = now();
+      S.lastPatchBytes = JSON.stringify(a.p_settings_patch || {}).length;
     }
     for (const c of a.p_changes || []) {
       const k = c.kind + '|' + c.id, cur = staged.get(k);
@@ -98,7 +104,7 @@ function createServer() {
         }
         if (u.pathname === '/rest/v1/rpc/driver_cars') return json(backup.cars.map(c => ({ id: c.id, plate: c.plate, name: c.name })));
         if (u.pathname === '/rest/v1/assets') return json([]);
-        if (u.pathname === '/rest/v1/members') return json([]);
+        if (u.pathname === '/rest/v1/members') return json([{ email: me.email, role: me.role, driver_id: me.driverId || null, owner_id: me.ownerId || null, grants: me.grants || [], display_name: me.name, active: true }]);
         if (u.pathname.startsWith('/auth/v1/')) return json({ access_token: 't', refresh_token: 'r', expires_in: 3600 });
         return json({ message: 'unmocked ' + u.pathname }, 500);
       } catch (e) { return json({ message: String(e) }, 500); }

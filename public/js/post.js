@@ -194,6 +194,155 @@
     setTimeout(() => { delete b.dataset.busy; b.disabled = false; }, 1500);
   }, true);
 
+
+
+  // ---------- faster saving (same checks, only where something changed) ----------
+  try {
+    validate = function (data) {
+      validateBefore37(data);
+      if (data.imagePool37) for (const [id, image] of Object.entries(data.imagePool37))
+        if (!/^[a-zA-Z0-9_-]+$/.test(id) || typeof image !== 'string' || !/^data:image\/(png|jpeg|webp);base64,/.test(image)) throw Error('مخزن صور المستندات غير سليم');
+    };
+    persist = function (action) {
+      compactImages37(db);
+      const previous = JSON.parse(saved10);
+      try {
+        syncOwner36(db); db.audit = []; db.changeLog = []; delete db.settings.users26;
+        // cash must still cover shift expenses — checked from the earliest changed date onward
+        const dated = changeRows10(previous, db).map(c => (c.after && c.after.date) || (c.before && c.before.date)).filter(Boolean).sort();
+        if (dated.length) {
+          const from = dated[0];
+          const dates = [...new Set(db.shifts.filter(s => s.date >= from && support36(s)).map(s => s.date))];
+          for (const date of dates) {
+            const before = withData16(previous, () => fundBalance('cash', date)), after = fundBalance('cash', date);
+            if (after < Math.min(0, before) - .01) throw Error('رصيد الخزنة لا يكفي لتعويض المصروفات بتاريخ ' + date);
+          }
+        }
+        return persistBefore36(action);
+      } catch (e) { db = previous; throw e; }
+    };
+  } catch (e) { console.warn('[MG] fast save not applied', e); }
+
+  // ---------- hide/show dashboard amounts: this device only, instant (no save) ----------
+  toggleDashboard32 = function () {
+    db.settings.hideDashboard32 = !db.settings.hideDashboard32;
+    try { const k = Object.keys(localStorage).find(x => x.endsWith(':look')); const look = k ? JSON.parse(localStorage.getItem(k) || '{}') : {};
+      look.hideDashboard32 = db.settings.hideDashboard32; if (k) localStorage.setItem(k, JSON.stringify(look)); } catch {}
+    try { saved10 = JSON.stringify(db); } catch {}
+    render();
+  };
+
+  // ---------- send a shift to its driver on WhatsApp (image + text) ----------
+  function shiftReport(id) {
+    const s = db.shifts.find(x => x.id === id);
+    if (!s) throw Error('الوردية مش موجودة');
+    const d = db.drivers.find(x => x.id === s.driver) || {};
+    const car = db.cars.find(x => x.id === s.car) || {};
+    const c = calc(s);
+    const revenue = round(Number(s.cash || 0) + Number(s.card || 0));
+    const misc = typeof shiftMisc === 'function' ? shiftMisc(s) : 0;
+    const L = [
+      ['السائق', d.name || ''], ['التاريخ', s.date + (s.slot ? ' · ' + s.slot : '')], ['السيارة', [car.plate, car.name].filter(Boolean).join(' • ')],
+      ['إجمالي الإيراد', money(revenue) + ' ج' + (Number(s.card) ? ` (كاش ${money(s.cash)} + فيزا ${money(s.card)})` : '')],
+      ['المصاريف', money(c.costs) + ' ج' + ` (بنزين ${money(s.fuel)} + مصروف ${money(s.expense)}${misc ? ' + نثريات ' + money(misc) : ''})`],
+      ['الصافي', money(c.net) + ' ج'], ['نصيب السائق', money(c.share) + ' ج' + (s.rate ? ` (${round(s.rate)}%)` : '')], ['نصيب الشركة', money(c.company) + ' ج'],
+    ];
+    if (Number(s.remit)) L.push(['اتورد', money(s.remit) + ' ج']);
+    if (s.number10) L.push(['رقم المستند', s.number10]);
+    const text = [`*${db.settings.name || 'MG Fleet'} — تقرير وردية*`, ...L.map(([k, v]) => `${k}: ${v}`), '', CREDIT].join('\n');
+    return { s, d, L, text };
+  }
+  // a phone-sized card image (readable in WhatsApp), not an A4 page
+  async function shiftImage(r) {
+    try { await document.fonts.load('700 40px Cairo'); await document.fonts.load('400 30px Cairo'); } catch {}
+    const W = 1080, rows = r.L, H = 330 + rows.length * 92 + 140;
+    const cv = document.createElement('canvas'); cv.width = W; cv.height = H;
+    const x = cv.getContext('2d'); x.direction = 'rtl';
+    const F = (w, s) => `${w} ${s}px Cairo, Tahoma, Arial`;
+    x.fillStyle = '#F5F7FA'; x.fillRect(0, 0, W, H);
+    x.fillStyle = '#0f2d3a'; x.fillRect(0, 0, W, 230);
+    let logoW = 0;
+    if (db.settings.systemImage) {
+      try {
+        const img = new Image(); img.src = db.settings.systemImage; await img.decode();
+        const s = 120 / Math.max(img.width, img.height);
+        x.fillStyle = '#fff'; x.beginPath(); x.roundRect(W - 60 - 136, 46, 136, 136, 22); x.fill();
+        x.drawImage(img, W - 60 - 68 - img.width * s / 2, 114 - img.height * s / 2, img.width * s, img.height * s); logoW = 160;
+      } catch {}
+    }
+    x.textAlign = 'right'; x.fillStyle = '#fff';
+    x.font = F(700, 50); x.fillText(db.settings.name || 'MG Fleet', W - 60 - logoW, 110);
+    x.font = F(400, 34); x.fillStyle = '#b9d7de'; x.fillText('تقرير وردية', W - 60 - logoW, 168);
+    let y = 270;
+    rows.forEach(([k, v], i) => {
+      const big = ['الصافي', 'نصيب السائق', 'نصيب الشركة', 'السائق'].includes(k);
+      x.fillStyle = i % 2 ? '#ffffff' : '#eef3f6'; x.beginPath(); x.roundRect(40, y, W - 80, 78, 14); x.fill();
+      x.textAlign = 'right'; x.fillStyle = '#5f6f7e'; x.font = F(400, 32); x.fillText(k, W - 70, y + 51);
+      x.textAlign = 'left'; x.fillStyle = k === 'نصيب السائق' ? '#0a8f6a' : k === 'نصيب الشركة' ? '#0f2d3a' : '#172a3a';
+      x.font = F(big ? 700 : 600, big ? 38 : 32);
+      let text = String(v); while (x.measureText(text).width > W - 420 && text.length > 4) text = text.slice(0, -2);
+      x.fillText(text, 70, y + 52); y += 92;
+    });
+    x.textAlign = 'center'; x.fillStyle = '#5f6f7e'; x.font = F(400, 26);
+    x.fillText(CREDIT, W / 2, H - 50);
+    return new Promise(res => cv.toBlob(res, 'image/png'));
+  }
+  window.cloudShiftWhatsApp = async function (id) {
+    let r;
+    try { r = shiftReport(id); } catch (e) { return toast(e.message); }
+    let phone = '';
+    try { phone = whatsappNumberV9(r.d.phone); } catch {}
+    const link = 'https://wa.me/' + phone + '?text=' + encodeURIComponent(r.text);
+    show('إرسال الوردية للسائق على واتساب', `<div class="wide">
+      <div id="waImg" style="text-align:center;min-height:120px;color:var(--muted)">جارٍ تجهيز الصورة…</div>
+      <p style="text-align:center;margin:8px 0"><b>${h(r.d.name || '')}</b>${phone ? ' · <span dir="ltr">' + h(r.d.phone) + '</span>' : ' · <span style="color:#c0392b">مفيش رقم واتساب مسجل للسائق</span>'}</p>
+      <label>النص<textarea id="waText" rows="11">${h(r.text)}</textarea></label>
+      <div class="wa-actions" style="display:flex;flex-wrap:wrap;gap:8px;margin:10px 0">
+        <button type="button" id="waShare">📤 مشاركة الصورة والنص</button>
+        <a class="button" id="waLink" target="_blank" rel="noopener" href="${h(link)}">💬 فتح واتساب ${phone ? 'للسائق' : ''}</a>
+        <button type="button" class="secondary" id="waCopy">📋 نسخ الصورة</button>
+        <button type="button" class="secondary" id="waSave">⬇ تنزيل الصورة</button>
+      </div><p class="muted">على الموبايل: "مشاركة" بتبعت الصورة والنص مع بعض واختار واتساب. على الكمبيوتر: انسخ الصورة، افتح واتساب للسائق، والصقها (Ctrl+V) وابعت.</p></div>`,
+      () => ({ skipReceipt: true }));
+    for (let i = 0; i < 20 && !document.getElementById('waText'); i++) await new Promise(r => setTimeout(r, 50));
+    const t = document.getElementById('waText');
+    if (!t) return toast('تعذر فتح نافذة الواتساب');
+    const submit = document.querySelector('#form button[type=submit]'); if (submit) submit.hidden = true;
+    t.oninput = () => { document.getElementById('waLink').href = 'https://wa.me/' + phone + '?text=' + encodeURIComponent(t.value); };
+    let blob = null;
+    try {
+      blob = await shiftImage(r);
+      const url = URL.createObjectURL(blob);
+      document.getElementById('waImg').innerHTML = `<img src="${url}" alt="" style="max-width:100%;max-height:340px;border:1px solid var(--line);border-radius:10px">`;
+    } catch (e) { document.getElementById('waImg').textContent = 'تعذر تجهيز الصورة؛ تقدر تبعت النص.'; }
+    const name = 'وردية-' + (r.d.name || '').replace(/\s+/g, '-') + '-' + r.s.date + '.png';
+    document.getElementById('waShare').onclick = async () => {
+      const file = blob && new File([blob], name, { type: 'image/png' });
+      if (file && navigator.canShare && navigator.canShare({ files: [file] })) {
+        try { await navigator.share({ files: [file], text: t.value, title: 'تقرير وردية' }); return; } catch (e) { if (e.name === 'AbortError') return; }
+      }
+      window.open(document.getElementById('waLink').href, '_blank', 'noopener');
+      toast('الجهاز ده مش بيدعم مشاركة الصور؛ اتفتح واتساب بالنص، وانسخ الصورة والصقها');
+    };
+    document.getElementById('waCopy').onclick = async () => {
+      try { await navigator.clipboard.write([new ClipboardItem({ 'image/png': blob })]); toast('اتنسخت الصورة؛ الصقها في محادثة السائق'); }
+      catch { toast('النسخ مش مدعوم هنا؛ استخدم تنزيل الصورة'); }
+    };
+    document.getElementById('waSave').onclick = () => { if (blob) download(blob, name, 'image/png'); };
+  };
+  function addShiftButtons() {
+    if (!['shifts', 'dashboard', 'settle'].includes(page)) return;
+    for (const b of document.querySelectorAll('#app button[onclick*="previewShiftReportV8"], #app button[onclick^="duplicateShift"]')) {
+      const m = (b.getAttribute('onclick') || '').match(/\('([^']+)'/);
+      if (!m || !db.shifts.some(s => s.id === m[1]) || (b.closest('tr') || b.parentElement).querySelector('[data-wa]')) continue;
+      const w = document.createElement('button');
+      w.type = 'button'; w.dataset.wa = m[1]; w.className = 'secondary'; w.textContent = '💬 واتساب';
+      w.style.marginInlineStart = '6px';
+      w.onclick = e => { e.stopPropagation(); cloudShiftWhatsApp(m[1]); };
+      b.after(w);
+    }
+  }
+
   // ---------- account bar, credit, hiding what a role can't use ----------
   const renderBase = render;
   render = function () {
@@ -226,6 +375,7 @@
       for (const b of document.querySelectorAll('#app [onclick]')) { // old Windows/fingerprint tools
         if (/capturePanel|secugen|scannerSettings|sgdx|mgBridge|syncSettings11|syncNow11|relocateStorage|moveDatabase|storageInfo14|configureExternal/i.test(b.getAttribute('onclick') || '')) b.hidden = true;
       }
+      addShiftButtons();
     } catch (e) { console.warn(e); }
     return result;
   };

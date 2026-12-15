@@ -3,7 +3,7 @@ const { chromium } = require('/opt/node22/lib/node_modules/playwright');
 const fs = require('fs');
 const { createServer } = require('./mock.js');
 const APP = 'http://localhost:8123';
-const OUT = process.env.MG_OUT || 'e2e-out'; fs.mkdirSync(OUT, { recursive: true });
+const OUT = '/home/claude/qa/out2'; fs.mkdirSync(OUT, { recursive: true });
 const results = [];
 const check = (name, ok, detail) => { results.push({ name, ok: !!ok, detail }); console.log((ok ? 'PASS ' : 'FAIL ') + name + (detail !== undefined ? ' — ' + JSON.stringify(detail) : '')); };
 const sleep = ms => new Promise(r => setTimeout(r, ms));
@@ -108,6 +108,7 @@ async function until(page, fn, arg, ms = 30000) { await page.waitForFunction(fn,
   await setNet(A, false);
   await A.page.evaluate(id => { db.shifts.find(s => s.id === id).note = 'تعديل من جهاز A'; return persist('A edit'); }, shiftId);
   await B.page.evaluate(id => { db.shifts.find(s => s.id === id).note = 'تعديل من جهاز B'; return persist('B edit'); }, shiftId);
+  await until(B.page, () => MGSync.status().pending === 0, null, 30000).catch(() => {});
   await setNet(A, true);
   await until(A.page, () => MGSync.status().conflicts === 1, null, 40000).catch(() => {});
   const conf = await A.page.evaluate(() => ({ st: MGSync.status(), list: MGSync.conflicts().map(c => c.error) }));
@@ -177,6 +178,26 @@ async function until(page, fn, arg, ms = 30000) { await page.waitForFunction(fn,
   const accInfo = await ACC.page.evaluate(() => ({ page, navText: document.getElementById('nav').innerText }));
   await ACC.page.screenshot({ path: OUT + '/12-accountant.png' });
   check('limited accountant lands on an allowed page and sees no reports/settings', accInfo.page !== 'dashboard' && !/التقارير|الإعدادات|المالية/.test(accInfo.navText), accInfo);
+
+  // ---------- 13. WhatsApp shift report + instant hide-numbers ----------
+  await A.page.evaluate(() => { range = { from: '2026-11-01', to: '2026-12-31' }; go('shifts'); });
+  await A.page.waitForTimeout(800);
+  const dbg = await A.page.evaluate(() => ({ page, prev: document.querySelectorAll('[onclick*="previewShiftReportV8"]').length, any: document.querySelectorAll('#app button').length, app: !!document.getElementById('app') }));
+  console.log('debug', JSON.stringify(dbg));
+  const waBtns = await A.page.locator('button[data-wa]').count();
+  check('shifts page has a WhatsApp button per shift', waBtns > 0, waBtns);
+  if (waBtns) {
+    await A.page.locator('button[data-wa]').first().click();
+    await A.page.waitForFunction(() => document.querySelector('#waImg img'), null, { timeout: 20000 }).catch(() => {});
+    const wa = await A.page.evaluate(() => ({ img: !!document.querySelector('#waImg img'), text: document.getElementById('waText').value, link: document.getElementById('waLink').href }));
+    check('WhatsApp report: image + text with revenue, expenses, net, driver and company shares', wa.img && ['إجمالي الإيراد', 'المصاريف', 'الصافي', 'نصيب السائق', 'نصيب الشركة', 'السائق'].every(k => wa.text.includes(k)) && wa.link.startsWith('https://wa.me/'), { img: wa.img, link: wa.link.slice(0, 40) });
+    await A.page.screenshot({ path: OUT + '/13-whatsapp.png' });
+    await A.page.evaluate(() => modal.close());
+  }
+  const calls0 = srv.S.calls.filter(c => c.endsWith('save_changes')).length;
+  const tg = await A.page.evaluate(() => { go('dashboard'); const a = performance.now(); toggleDashboard32(); return { ms: performance.now() - a, hidden: !!db.settings.hideDashboard32 }; });
+  await sleep(1500);
+  check('hide numbers is instant and sends nothing to the server', tg.hidden && tg.ms < 300 && srv.S.calls.filter(c => c.endsWith('save_changes')).length === calls0, tg);
 
   fs.writeFileSync(OUT + '/results.json', JSON.stringify(results, null, 1));
   console.log('\nPASSED', results.filter(r => r.ok).length, 'of', results.length);

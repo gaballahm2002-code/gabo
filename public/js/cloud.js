@@ -14,15 +14,19 @@
   function getSession() {
     try { return JSON.parse(localStorage.getItem(SKEY)); } catch { return null; }
   }
+  function jwtClaims(t) {
+    try { return JSON.parse(atob(String(t).split('.')[1].replace(/-/g, '+').replace(/_/g, '/'))); } catch { return {}; }
+  }
   function setSession(s) {
     if (!s) return localStorage.removeItem(SKEY);
     const prev = getSession() || {};
+    const claims = jwtClaims(s.access_token);
     localStorage.setItem(SKEY, JSON.stringify({
       access_token: s.access_token,
       refresh_token: s.refresh_token,
       expires_at: Number(s.expires_at) || now() + Number(s.expires_in || 3600),
-      email: (s.user && s.user.email) || s.email || prev.email || '',
-      user_id: (s.user && s.user.id) || prev.user_id || '',
+      email: (s.user && s.user.email) || s.email || claims.email || prev.email || '',
+      user_id: (s.user && s.user.id) || claims.sub || prev.user_id || '',
       verified_at: Date.now(), // last time the server confirmed this sign-in
     }));
   }
