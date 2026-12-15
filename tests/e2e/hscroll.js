@@ -1,0 +1,22 @@
+const { chromium, devices } = require('/opt/node22/lib/node_modules/playwright');
+const { createServer } = require('./mock.js');
+(async () => {
+  const srv = createServer();
+  const ctx = await chromium.launchPersistentContext('/tmp/scP', { executablePath: '/usr/bin/google-chrome', args: ['--no-sandbox'], ...devices['Pixel 5'] });
+  await srv.attach(ctx, { email: 'a@mg.test', role: 'admin', grants: [], name: 'x' });
+  const page = ctx.pages()[0];
+  await page.goto('http://localhost:8123/'); await page.waitForFunction(() => typeof unlocked !== 'undefined' && unlocked, null, { timeout: 60000 });
+  await page.evaluate(() => { range = { from: '2026-11-01', to: '2026-12-31' }; go('drivers'); });
+  await page.waitForTimeout(500);
+  const box = await page.evaluate(() => { const t = document.querySelector('#app table'); t.scrollIntoView({ block: 'center', behavior: 'instant' }); const r = t.getBoundingClientRect(); const w = t.closest('.tablewrap,.panel'); window.__w = w; return { x: 200, y: Math.round(r.top + 40), tw: t.scrollWidth, ww: w.clientWidth, cls: w.className }; });
+  await page.waitForTimeout(300); box.y = await page.evaluate(() => { const w = window.__w; scrollTo(0, w.getBoundingClientRect().top + scrollY - 200); return Math.round(w.getBoundingClientRect().top + 40) + '|' + scrollY; }); box.y = Number(String(box.y).split('|')[0]); console.log('touch at', box.y);
+  page.on('framenavigated', f => console.log('NAV', f.url())); await page.evaluate(() => { window.__mark = 1; addEventListener('beforeunload', () => console.log('unload')); });
+  const cdp = await ctx.newCDPSession(page);
+  await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: 120, y: box.y }] });
+  for (let x = 140; x <= 340; x += 20) await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x, y: box.y }] });
+  await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+  await page.waitForTimeout(500);
+  console.log(box, await page.evaluate(() => { const w = window.__w; if (!w) return { mark: window.__mark, url: location.href }; return { stillOnPage: document.contains(w), tableScrolledSideways: w.scrollLeft, pageWidth: document.documentElement.scrollWidth, innerWidth }; }));
+  await page.screenshot({ path: 'out2/m-table.png' });
+  await ctx.close();
+})();

@@ -81,3 +81,13 @@ html[data-mg-theme=luxury] .card .value,html[data-mg-theme=luxury] h1{color:#d9b
   #app,#app *{animation:none!important}
   button:hover{transform:none!important}
 }
+
+/* ---------- phone scrolling ----------
+   The old rule html,body{overflow-x:hidden} turned the page into a box that a finger can't scroll.
+   "clip" hides sideways overflow without that side effect. Tables scroll sideways only, the page scrolls down. */
+@media(max-width:760px){
+  html,body{overflow:visible!important;overflow-x:clip!important}
+  .tablewrap{max-height:none!important;overflow-x:auto;overflow-y:hidden;overscroll-behavior-x:contain}
+  .panel{overflow-x:auto!important;overflow-y:hidden!important}
+  .panel>.tablewrap,.panel table{touch-action:pan-x pan-y}
+}

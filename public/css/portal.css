@@ -66,3 +66,4 @@ th{background:#f5f8fa;color:var(--muted);font-weight:normal;position:sticky;top:
   #shiftsBox[hidden],#ledgerBox[hidden],#cyclesBox[hidden],#carsBox[hidden],#movesBox[hidden]{display:block!important}
   .credit{display:block;color:#333}
 }
+@media(max-width:760px){html,body{overflow-x:clip}.tablewrap{max-height:none;overflow-y:hidden}}
