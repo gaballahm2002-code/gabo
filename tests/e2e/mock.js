@@ -91,7 +91,7 @@ function createServer() {
         if (u.pathname === '/rest/v1/kind_rules') return json(NUMBERED.map(kind => ({ kind, label: kind, numbered: true })));
         if (u.pathname === '/rest/v1/rpc/save_changes') {
           let res;
-          try { res = saveChanges(JSON.parse(body), me); }
+          try { const b = JSON.parse(body); for (const c of b.p_changes || b.changes || []) S.uploads.push(c); res = saveChanges(b, me); }
           catch (msg) { return json({ message: String(msg), code: 'P0001' }, 400); }
           if (S.dropNextResponse) { S.dropNextResponse = false; return route.abort('failed'); } // applied, but the answer is lost
           return json(res);
@@ -111,6 +111,7 @@ function createServer() {
     });
     return handle;
   }
-  return { S, attach };
+  S.uploads = [];
+  return { S, attach, uploads: () => S.uploads };
 }
 module.exports = { createServer, backup };

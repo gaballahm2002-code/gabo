@@ -20,32 +20,21 @@
 <main>
   <div id="notices"></div>
   <div class="cards">
-    <div class="card"><label>🟢 مستحقاتي الإجمالية</label><div class="v" id="due">—</div></div>
-    <div class="card"><label>🔴 السلف والخصومات</label><div class="v" id="loans">—</div></div>
-    <div class="card"><label>🟠 الضمان المحتجز</label><div class="v" id="reserve">—</div></div>
-    <div class="card"><label>🔵 الفيزا اللي معايا</label><div class="v" id="cardHeld">—</div></div>
-    <div class="card wide2"><label>💵 المتاح للقبض</label><div class="v big" id="available">—</div>
-      <div class="hint" id="netLine"></div></div>
+    <div class="card"><label>🔁 إجمالي الدورات</label><div class="v" id="cyclesTotal">—</div><div class="hint" id="cycNow"></div></div>
+    <div class="card"><label>🔴 السلف</label><div class="v minus" id="loans">—</div></div>
+    <div class="card wide2" id="deductCard" hidden><label>⚠️ الخصومات</label><div class="v minus" id="deductions">—</div></div>
   </div>
-
-  <section id="cycleBox" hidden>
-    <h2>دورة المرتب الحالية</h2>
-    <div class="cyc-title" id="cycTitle"></div>
-    <div class="dots" id="cycDots"></div>
-    <div class="hint" id="cycHint"></div>
-  </section>
 
   <section>
     <div class="filters">
       <label>من<input type="date" id="from"></label>
       <label>إلى<input type="date" id="to"></label>
     </div>
-    <div class="tabs"><button id="tabShifts" class="on">وردياتي</button><button id="tabLedger">كشف الحساب</button><button id="tabCycles">الدورات</button></div>
+    <div class="tabs"><button id="tabShifts" class="on">وردياتي</button><button id="tabLoans">السلف والخصومات</button></div>
   </section>
 
   <section id="shiftsBox"><h2>وردياتي</h2><div class="sums" id="shiftSums"></div><div id="shifts"></div></section>
-  <section id="ledgerBox" hidden><h2>كشف الحساب</h2><div id="ledger"></div></section>
-  <section id="cyclesBox" hidden><h2>دورات المرتب</h2><div id="cycles"></div></section>
+  <section id="loansBox" hidden><h2>السلف والخصومات</h2><div id="loanList"></div></section>
   <div class="upd" id="updated"></div>
   <footer class="credit">تم التطوير بواسطة المهندس محمد جاب الله 01062590053</footer>
 </main>
@@ -73,40 +62,27 @@
   const cars = Object.fromEntries(carList.map(c => [c.id, (c.plate || '') + (c.name ? ' • ' + c.name : '')]));
   const t = (statement && statement.totals) || {};
 
-  const money = (id, v, cls) => { $(id).innerHTML = fmt(v) + ' <small>ج</small>'; if (cls) $(id).className = 'v ' + cls; };
-  if (statement) {
-    money('due', t.due, 'plus');
-    money('loans', (t.loans || 0) + (t.deductions || 0), 'minus');
-    money('reserve', t.reserve || 0, 'warn');
-    money('cardHeld', t.cardHeld || 0, 'info');
-    money('available', t.available != null ? t.available : Math.max(0, t.due || 0), 'plus');
-    $('netLine').textContent = 'صافي مركزك بعد العهدة: ' + fmt(Math.abs(t.net)) + ' ج ' + (t.net < 0 ? 'عليك' : 'ليك');
-    $('updated').textContent = 'آخر تحديث للحساب: ' + new Date(statement.computed_at).toLocaleString('en-GB');
-  } else $('updated').textContent = 'الحساب لسه ما اتحسبش؛ هيظهر بعد أول تسجيل من الشركة.';
+  // loans and deductions: straight from his own records, newest first
+  const TYPE = { loan: 'سلفة', deduct: 'خصم' };
+  const moneyTx = txs.filter(x => TYPE[x.type]).sort((a, b) => String(b.date).localeCompare(String(a.date)));
+  const total = type => moneyTx.filter(x => x.type === type).reduce((a, x) => a + Number(x.amount || 0), 0);
+  $('loans').innerHTML = fmt(total('loan')) + ' <small>ج</small>';
+  if (moneyTx.some(x => x.type === 'deduct')) { $('deductCard').hidden = false; $('deductions').innerHTML = fmt(total('deduct')) + ' <small>ج</small>'; }
 
-  // salary cycle
+  // salary cycles: the total only (and where the current one stands)
   const cycles = t.cycles || [];
-  const cur = cycles.find(c => !c.complete) || cycles[cycles.length - 1];
-  if (cur) {
-    $('cycleBox').hidden = false;
-    $('cycTitle').textContent = `الدورة ${cur.n}: تم ${cur.done} من ${cur.required} ورديات`;
-    $('cycDots').innerHTML = Array.from({ length: cur.required }, (_, i) => `<i class="${i < cur.done ? 'on' : ''}"></i>`).join('');
-    const left = cur.required - cur.done;
-    $('cycHint').textContent = left > 0 ? `متبقي ${left} ${left === 1 ? 'وردية' : 'ورديات'} على استحقاق القبض.` : (cur.status || 'الدورة اكتملت');
-    $('cycles').innerHTML = cycles.slice().reverse().map(c => `<div class="item"><div><div class="d">الدورة ${c.n} · ${h(c.status || '')}</div>
-      <div class="s">${h(c.from || '')} ← ${h(c.to || '')} · ${c.done}/${c.required} ورديات</div></div>
-      <div class="a">${fmt(c.target)} ج<div class="s">متبقي ${fmt(c.remaining)}</div></div></div>`).join('');
-  }
+  $('cyclesTotal').textContent = cycles.length ? String(cycles.length) : '0';
+  const cur = cycles.find(c => !c.complete);
+  if (cur) $('cycNow').textContent = `الدورة الحالية: ${cur.done} من ${cur.required} ورديات`;
+  $('updated').textContent = statement ? 'آخر تحديث: ' + new Date(statement.computed_at).toLocaleString('en-GB') : '';
 
   // new loans / deductions since last visit
   const seenKey = 'mgDriverSeen:' + (state.me.email || '');
   let seen = null; try { seen = JSON.parse(localStorage.getItem(seenKey)); } catch {}
-  const TYPE = { loan: 'سلفة', deduct: 'خصم', payment: 'صرف مستحقات', bonus: 'مكافأة' };
-  const money_tx = txs.filter(x => TYPE[x.type]);
-  const fresh = seen ? money_tx.filter(x => !seen.includes(x.id)) : [];
-  if (fresh.length) $('notices').innerHTML = `<div class="notice">🔔 حركات جديدة من آخر مرة: ` +
-    fresh.slice(-5).map(x => `${TYPE[x.type]} ${fmt(x.amount)} ج (${h(x.date)})${x.note ? ' — ' + h(x.note) : ''}`).join(' · ') + '</div>';
-  localStorage.setItem(seenKey, JSON.stringify(money_tx.map(x => x.id)));
+  const fresh = seen ? moneyTx.filter(x => !seen.includes(x.id)) : [];
+  if (fresh.length) $('notices').innerHTML = `<div class="notice">🔔 جديد من آخر مرة: ` +
+    fresh.slice(0, 5).map(x => `${TYPE[x.type]} ${fmt(x.amount)} ج يوم ${h(x.date)}`).join(' · ') + '</div>';
+  localStorage.setItem(seenKey, JSON.stringify(moneyTx.map(x => x.id)));
 
   const round = n => Math.round((n + Number.EPSILON) * 100) / 100;
   function calc(s) {
@@ -129,18 +105,13 @@
         <span>بنزين: <b>${fmt(s.fuel)}</b></span><span>مصروف ونثريات: <b>${fmt(Number(s.expense || 0) + c.misc)}</b></span>
         <span>الصافي: <b>${fmt(c.net)}</b></span><span>اتورد: <b>${fmt(s.remit)}</b></span></div></div>`;
     }).join('') : '<div class="empty">مفيش ورديات في الفترة دي</div>';
-    const rows = ((statement && statement.rows) || []).filter(r => r.date >= from && r.date <= to).sort((a, b) => b.date.localeCompare(a.date));
-    $('ledger').innerHTML = rows.length ? rows.map(r => {
-      const parts = [];
-      if (r.credit) parts.push(`<span class="plus">+${fmt(r.credit)} ليك</span>`);
-      if (r.debit) parts.push(`<span class="minus">−${fmt(r.debit)} عليك</span>`);
-      if (r.custody) parts.push(`<span class="s">عهدة ${r.custody > 0 ? '+' : '−'}${fmt(Math.abs(r.custody))}</span>`);
-      return `<div class="item"><div><div class="d">${h(r.description)}</div><div class="s">${h(r.date)}</div></div><div class="a">${parts.join('<br>') || '—'}</div></div>`;
-    }).join('') : '<div class="empty">مفيش حركات في الفترة دي</div>';
+    const list = moneyTx.filter(x => x.date >= from && x.date <= to);
+    $('loanList').innerHTML = list.length ? list.map(x => `<div class="item"><div><div class="d">${TYPE[x.type]} ${fmt(x.amount)} ج</div>
+      <div class="s">يوم ${h(x.date)}${x.note ? ' · ' + h(x.note) : ''}</div></div></div>`).join('') : '<div class="empty">مفيش سلف أو خصومات في الفترة دي</div>';
   }
   $('from').onchange = $('to').onchange = draw;
-  P.tabs({ tabShifts: 'shiftsBox', tabLedger: 'ledgerBox', tabCycles: 'cyclesBox' });
-  $('pdf').onclick = () => { document.title = 'كشف حساب ' + name + ' ' + $('from').value + ' - ' + $('to').value; window.print(); };
+  P.tabs({ tabShifts: 'shiftsBox', tabLoans: 'loansBox' });
+  $('pdf').onclick = () => { document.title = 'ورديات ' + name + ' ' + $('from').value + ' - ' + $('to').value; window.print(); };
   draw();
 })();
 </script>

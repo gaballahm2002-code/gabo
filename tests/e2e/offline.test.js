@@ -45,6 +45,8 @@ async function until(page, fn, arg, ms = 30000) { await page.waitForFunction(fn,
   await A.page.goto(APP + '/'); await ready(A.page);
   await A.page.waitForFunction(() => navigator.serviceWorker && navigator.serviceWorker.controller, null, { timeout: 20000 }).catch(() => {});
   await sleep(2500);
+  // the one-time logo shrink (first admin open) syncs before the offline part
+  await until(A.page, () => db.settings.systemImage.length < 400000 && MGSync.status().pending === 0, null, 20000).catch(() => {});
   const base = await A.page.evaluate(() => ({ tx: db.transactions.length, shifts: db.shifts.length }));
   check('opens online with real data', base.shifts === 224, base);
   const balancesBefore = await A.page.evaluate(() => Object.fromEntries(db.drivers.map(d => [d.id, balance(d.id)])));
@@ -140,7 +142,9 @@ async function until(page, fn, arg, ms = 30000) { await page.waitForFunction(fn,
   const treasuryA = await A.page.evaluate(() => fundBalance('cash')), treasuryB = await B.page.evaluate(() => fundBalance('cash'));
   check('treasury balance identical on both devices', treasuryA === treasuryB, { treasuryA, treasuryB });
   const statement = srv.S.statements.driver.get(driverId);
-  check('driver statement published with the same numbers', statement && statement.totals.due === balA[driverId].due, statement && statement.totals);
+  const expectLoans = await A.page.evaluate(id => round(sum(db.transactions.filter(x => x.driver === id && x.type === 'loan'), x => x.amount)), driverId);
+  check('driver statement holds only loans, deductions and cycles (no ledger or balances)', statement && statement.totals.loans === expectLoans && Array.isArray(statement.totals.cycles)
+    && statement.rows.length === 0 && !('due' in statement.totals) && !('available' in statement.totals), statement && statement.totals);
   check('no page errors on device A', A.page.errors.length === 0, A.page.errors.slice(0, 3));
   check('no page errors on device B', B.page.errors.length === 0, B.page.errors.slice(0, 3));
   await A.page.screenshot({ path: OUT + '/9-synced.png' });
@@ -148,22 +152,28 @@ async function until(page, fn, arg, ms = 30000) { await page.waitForFunction(fn,
   // ---------- 10. driver portal: own data only, works offline ----------
   const D = await device(srv, '/tmp/devD', { email: 'd@mg.test', role: 'driver', driverId, ownerId: null, grants: [], name: 'سائق' }, { width: 390, height: 844 });
   await D.page.goto(APP + '/'); await D.page.waitForURL(/\/driver/, { timeout: 20000 });
-  await D.page.waitForFunction(() => document.getElementById('due').textContent !== '—', null, { timeout: 20000 });
+  await D.page.waitForFunction(() => document.getElementById('loans').textContent !== '—', null, { timeout: 20000 });
   await D.page.waitForFunction(() => navigator.serviceWorker && navigator.serviceWorker.controller, null, { timeout: 20000 }).catch(() => {});
   await sleep(3000);
   await D.page.screenshot({ path: OUT + '/10-driver.png', fullPage: true });
-  const dInfo = await D.page.evaluate(() => ({ due: document.getElementById('due').textContent, cyc: document.getElementById('cycTitle').textContent }));
-  check('driver sees his statement and salary cycle', /\d/.test(dInfo.due) && /الدورة/.test(dInfo.cyc), dInfo);
+  const dInfo = await D.page.evaluate(() => { document.getElementById('from').value = '2020-01-01'; document.getElementById('from').dispatchEvent(new Event('change'));
+    document.getElementById('tabLoans').click();
+    return { loans: document.getElementById('loans').textContent, cycles: document.getElementById('cyclesTotal').textContent,
+      list: document.getElementById('loanList').innerText.slice(0, 120), shifts: document.querySelectorAll('#shifts .item').length,
+      hidden: ['due', 'available', 'reserve', 'cardHeld', 'ledger', 'tabLedger'].filter(id => document.getElementById(id)) }; });
+  await D.page.screenshot({ path: OUT + '/10b-driver-loans.png', fullPage: true });
+  check('driver sees only shifts, cycle total, loans and deductions', /\d/.test(dInfo.loans) && /^\d+$/.test(dInfo.cycles) && /سلفة [\d,.]+ ج\s+يوم \d{4}-/.test(dInfo.list)
+    && dInfo.shifts > 0 && dInfo.hidden.length === 0, dInfo);
   D.net.offline = true; await D.ctx.setOffline(true);
   await D.page.reload().catch(() => {});
-  await D.page.waitForFunction(() => document.getElementById('due').textContent !== '—', null, { timeout: 20000 }).catch(() => {});
-  const dOff = await D.page.evaluate(() => ({ due: document.getElementById('due').textContent, note: document.getElementById('netnote').textContent }));
+  await D.page.waitForFunction(() => document.getElementById('loans').textContent !== '—', null, { timeout: 20000 }).catch(() => {});
+  const dOff = await D.page.evaluate(() => ({ due: document.getElementById('loans').textContent, note: document.getElementById('netnote').textContent }));
   check('driver page opens offline with the last copy', /\d/.test(dOff.due) && /بدون إنترنت/.test(dOff.note), dOff);
 
   // ---------- 11. owner portal ----------
   const ownerId = '91e1ede5-cc84-486e-a567-f54e3fdc6ea6';
   await A.page.evaluate(o => { for (const c of db.cars.slice(0, 2)) c.owner18 = o; return persist('cars to owner'); }, ownerId);
-  await sleep(4000);
+  await sleep(2000); await A.page.evaluate(() => MGSync.publish()); // statements publish at most once a minute; force it here
   const O = await device(srv, '/tmp/devO', { email: 'o@mg.test', role: 'owner', driverId: null, ownerId, grants: [], name: 'سلامه' }, { width: 390, height: 844 });
   await O.page.goto(APP + '/'); await O.page.waitForURL(/\/owner/, { timeout: 20000 });
   await O.page.waitForFunction(() => document.getElementById('balance').textContent !== '—', null, { timeout: 20000 }).catch(() => {});
@@ -195,7 +205,7 @@ async function until(page, fn, arg, ms = 30000) { await page.waitForFunction(fn,
     await A.page.evaluate(() => modal.close());
   }
   const calls0 = srv.S.calls.filter(c => c.endsWith('save_changes')).length;
-  const tg = await A.page.evaluate(() => { go('dashboard'); const a = performance.now(); toggleDashboard32(); return { ms: performance.now() - a, hidden: !!db.settings.hideDashboard32 }; });
+  const tg = await A.page.evaluate(() => { go('dashboard'); const before = document.getElementById('app').innerText; const a = performance.now(); toggleDashboard32(); return { ms: performance.now() - a, hidden: before !== document.getElementById('app').innerText }; });
   await sleep(1500);
   check('hide numbers is instant and sends nothing to the server', tg.hidden && tg.ms < 300 && srv.S.calls.filter(c => c.endsWith('save_changes')).length === calls0, tg);
 

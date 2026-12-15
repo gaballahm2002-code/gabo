@@ -41,6 +41,44 @@
   const listeners = new Set();
 
   const key = (k, id) => k + '\u0000' + id;
+
+  // Saved report copies are big (about 3 MB here) and never change after they are made.
+  // They stay out of the app's JSON (which it copies on every save) and are read on demand.
+  const HEAVY = { dailyReports: 'model', reportCopies11: 'model' };
+  const side = new Map();
+  function lighten(kind, rec) {
+    const f = HEAVY[kind]; if (!f || !rec || typeof rec !== 'object') return;
+    const k = key(kind, rec.id), d = Object.getOwnPropertyDescriptor(rec, f);
+    if (d && !d.enumerable) return;
+    if (d) side.set(k, d.value); else if (!side.has(k)) return;
+    Object.defineProperty(rec, f, { configurable: true, enumerable: false,
+      get() { return side.get(k); },
+      set(v) { Object.defineProperty(this, f, { value: v, writable: true, enumerable: true, configurable: true }); } });
+  }
+  function rehydrate(obj) {
+    obj = obj || (appReady() ? db : null); if (!obj) return obj;
+    for (const kind in HEAVY) if (Array.isArray(obj[kind])) for (const r of obj[kind]) lighten(kind, r);
+    return obj;
+  }
+  function withHeavy(kind, id, plain) {
+    const f = HEAVY[kind], k = key(kind, id);
+    if (f && plain && !(f in plain) && side.has(k)) plain[f] = side.get(k);
+    return plain;
+  }
+  function fullJSON(d) {
+    const copy = Object.assign({}, d);
+    for (const kind in HEAVY) if (Array.isArray(d[kind])) copy[kind] = d[kind].map(r => withHeavy(kind, r.id, Object.assign({}, r)));
+    return JSON.stringify(copy);
+  }
+  // make the hidden copies ordinary again while fn runs (backups, exports), then hide them again
+  async function withFull(fn) {
+    const list = [];
+    if (appReady()) for (const kind in HEAVY) for (const r of db[kind] || []) {
+      const d = Object.getOwnPropertyDescriptor(r, HEAVY[kind]);
+      if (d && !d.enumerable) { Object.defineProperty(r, HEAVY[kind], { value: d.get.call(r), writable: true, enumerable: true, configurable: true }); list.push([kind, r]); }
+    }
+    try { return await fn(); } finally { for (const [kind, r] of list) lighten(kind, r); }
+  }
   const canon = v => JSON.stringify(sortKeys(v));
   function sortKeys(v) {
     if (Array.isArray(v)) return v.map(sortKeys);
@@ -85,6 +123,7 @@
     }
     d.settings.sequence10 = 0;
     Object.assign(d.settings, deviceSettings()); // this device's own look and toggles
+    rehydrate(d);
     rememberView(d);
     return d;
   }
@@ -109,16 +148,18 @@
   function stage(next) {
     let changed = 0;
     const seen = new Set();
-    const consider = (kind, id, data) => {
+    const consider = (kind, id, rec) => {
       const k = key(kind, id); seen.add(k);
-      const json = JSON.stringify(data);
+      if (HEAVY[kind]) lighten(kind, rec);
+      const json = JSON.stringify(rec);
       if (view.get(k) === json) return;               // untouched (cheap check first)
       view.set(k, json);
+      const data = HEAVY[kind] ? withHeavy(kind, id, JSON.parse(json)) : rec;
       const prev = outbox.ops[k], onServer = server.get(k);
       if (onServer && canon(onServer.data) === canon(data)) { if (prev) { delete outbox.ops[k]; changed++; } return; }
       if (prev && prev.op !== 'delete' && canon(prev.data) === canon(data)) return;
       outbox.ops[k] = { kind, id, op: 'upsert', base: prev ? prev.base : (onServer ? onServer.version : null),
-        data: JSON.parse(json), at: Date.now() };
+        data: HEAVY[kind] ? data : JSON.parse(json), at: Date.now() };
       changed++;
     };
     for (const [k, v] of Object.entries(next)) {
@@ -317,6 +358,7 @@
       const list = db[kind] = db[kind] || [];
       const i = list.findIndex(x => x.id === id);
       if (i >= 0) list[i] = copy; else list.push(copy);
+      lighten(kind, copy);
     }
     view.set(key(kind, id), JSON.stringify(copy));
     if (!batch) syncAppBaseline();
@@ -361,14 +403,20 @@
 
   // ---------------- statements for drivers and car owners ----------------
   let publishTimer = null, published = new Map();
-  function publishSoon() { clearTimeout(publishTimer); publishTimer = setTimeout(() => idle(publish), 4000); }
+  // heavy on a phone (payroll per driver), so at most once a minute and only when idle
+  let lastPublish = 0;
+  function publishSoon() {
+    clearTimeout(publishTimer);
+    publishTimer = setTimeout(() => idle(publish), Math.max(4000, lastPublish + 60000 - Date.now()));
+  }
   async function publish() {
     if (!status.online || !me || me.role === 'driver' || me.role === 'owner') return;
+    lastPublish = Date.now();
     try {
       const drivers = [], owners = [];
       for (const d of db.drivers || []) {
-        const item = { driver_id: d.id, rows: ledger(d.id).map(r => ({ date: r.date, description: r.description,
-          credit: r.credit || 0, debit: r.debit || 0, custody: r.custody || 0 })), totals: driverTotals(d) };
+        // the driver sees his shifts, loans and deductions (his own records) and his cycle count — nothing else
+        const item = { driver_id: d.id, rows: [], totals: driverTotals(d) };
         const sig = canon(item);
         if (published.get('d' + d.id) !== sig) { drivers.push(item); published.set('d' + d.id, sig); }
       }
@@ -385,22 +433,13 @@
     } catch (e) { published = new Map(); console.warn('[MG] statements', e); }
   }
   function driverTotals(d) {
-    const b = balance(d.id), t = { due: b.due, custody: b.custody, net: b.net, name: d.name || '' };
-    try { t.available = availableBalance(d.id).available; } catch {}
-    try { t.reserve = reserve21(d.id).held; } catch {}
-    try { t.cardHeld = cardTotalsV9(d.id).driverHeld; } catch {}
+    const t = { name: d.name || '' };
     try {
       const tx = (db.transactions || []).filter(x => x.driver === d.id);
       t.loans = round(sum(tx.filter(x => x.type === 'loan'), x => x.amount));
       t.deductions = round(sum(tx.filter(x => x.type === 'deduct'), x => x.amount));
-      t.paid = round(sum(tx.filter(x => x.type === 'payment'), x => x.amount));
     } catch {}
-    try {
-      const p = payrollData24(d.id);
-      t.cycles = p.cycles.map(c => ({ n: c.n, done: c.ss.length, required: c.required, complete: c.complete,
-        from: c.from || '', to: c.to || '', target: c.target, paid: c.paid, offset: c.offset, remaining: c.remaining, status: c.status }));
-      t.payrollDays = p.cfg.days; t.payrollHold = p.cfg.hold;
-    } catch {}
+    try { t.cycles = payrollData24(d.id).cycles.map(c => ({ n: c.n, done: c.ss.length, required: c.required, complete: c.complete })); } catch {}
     return t;
   }
   function ownerData(o) {
@@ -460,7 +499,9 @@
     if (me.role === 'owner') { location.replace('/owner'); return; }
     window.MGCloud.me = me;
     window.MGCloud.source = source;
-    for (const src of ['/js/vendor-jszip.js', '/js/vendor-pdflib.js', '/js/app.js', '/js/post.js']) await loadScript(src);
+    vendorStubs();
+    for (const src of ['/js/app.js', '/js/post.js']) await loadScript(src);
+    setTimeout(() => idle(loadVendors), 1500); // PDF/ZIP tools: after the screen is up
     setInterval(() => { if (navigator.onLine) flushQueue(); }, 5000);
     setInterval(() => { if (navigator.onLine && !pendingCount() && !document.hidden) pull(); }, 15000);
     addEventListener('online', () => { status.online = true; nextTry = 0; flushQueue(); pull(); notify(); });
@@ -491,6 +532,20 @@
   }
   function withTimeout(p, ms) {
     return Promise.race([p, new Promise((_, rej) => setTimeout(() => { const e = Error('timeout'); e.offline = true; rej(e); }, ms))]);
+  }
+  // the PDF and ZIP libraries (~620 KB) are only needed for exports; until they arrive,
+  // a click on export says to wait a moment instead of the app freezing at start
+  let vendorsLoading = null;
+  function loadVendors() {
+    return vendorsLoading || (vendorsLoading = (async () => {
+      for (const src of ['/js/vendor-jszip.js', '/js/vendor-pdflib.js']) await loadScript(src);
+    })().catch(e => { vendorsLoading = null; throw e; }));
+  }
+  function vendorStubs() {
+    const wait = () => { loadVendors().catch(() => {}); throw Error('أدوات الملفات (PDF/Excel) بتتحمل… جرّب تاني بعد ثانيتين'); };
+    const deep = new Proxy(function () {}, { get: (_, p) => p === 'then' ? undefined : wait(), apply: wait, construct: wait });
+    window.JSZip = new Proxy(function () {}, { get: (_, p) => p === 'then' ? undefined : wait(), construct: wait, apply: wait });
+    window.PDFLib = new Proxy({}, { get: (_, p) => p === 'then' ? undefined : deep });
   }
   function loadScript(src) {
     return new Promise((resolve, reject) => {
@@ -559,7 +614,7 @@
 
   window.mgDesktop = {
     databaseRead() {
-      try { firstDb = buildDb(); return ok({ revision, body: JSON.stringify(firstDb), assetsReady: true }); }
+      try { firstDb = buildDb(); return ok({ revision, body: fullJSON(firstDb), assetsReady: true }); }
       catch (e) { return fail(e); }
     },
     databaseWrite(body) { try { return ok({ revision: write(body) }); } catch (e) { return fail(e); } },
@@ -578,7 +633,9 @@
     onChange: f => listeners.add(f),
     syncNow: () => { nextTry = 0; backoff = 0; return flushQueue().then(() => pull()); },
     conflicts, resolveConflict, kindLabel: k => kindLabels[k] || k,
-    publish, device: DEVICE,
+    publish, device: DEVICE, rehydrate, withFull, loadVendors,
+    lighten: () => { rehydrate(); syncAppBaseline(); },
+    setLook: (k, v) => { const l = deviceSettings(); l[k] = v; try { localStorage.setItem(store.ns + ':look', JSON.stringify(l)); } catch {} },
   };
   C.pendingCount = pendingCount;
 

@@ -199,6 +199,7 @@
   // ---------- faster saving (same checks, only where something changed) ----------
   try {
     validate = function (data) {
+      MGSync.rehydrate(data);
       validateBefore37(data);
       if (data.imagePool37) for (const [id, image] of Object.entries(data.imagePool37))
         if (!/^[a-zA-Z0-9_-]+$/.test(id) || typeof image !== 'string' || !/^data:image\/(png|jpeg|webp);base64,/.test(image)) throw Error('مخزن صور المستندات غير سليم');
@@ -224,13 +225,46 @@
   } catch (e) { console.warn('[MG] fast save not applied', e); }
 
   // ---------- hide/show dashboard amounts: this device only, instant (no save) ----------
+  // the flag lives outside the accounts data, so flipping it costs nothing but a redraw
+  let hideAmounts = !!db.settings.hideDashboard32;
+  const dashboardView = views.dashboard;
+  views.dashboard = function () {
+    const kept = db.settings.hideDashboard32;
+    db.settings.hideDashboard32 = hideAmounts;
+    try { return dashboardView.apply(this, arguments); } finally { db.settings.hideDashboard32 = kept; }
+  };
   toggleDashboard32 = function () {
-    db.settings.hideDashboard32 = !db.settings.hideDashboard32;
-    try { const k = Object.keys(localStorage).find(x => x.endsWith(':look')); const look = k ? JSON.parse(localStorage.getItem(k) || '{}') : {};
-      look.hideDashboard32 = db.settings.hideDashboard32; if (k) localStorage.setItem(k, JSON.stringify(look)); } catch {}
-    try { saved10 = JSON.stringify(db); } catch {}
+    hideAmounts = !hideAmounts;
+    MGSync.setLook('hideDashboard32', hideAmounts);
     render();
   };
+
+  // ---------- report copies are kept aside (see bridge); put them back wherever they are read ----------
+  MGSync.lighten(); // the app opened with them inline; move them aside now
+  for (const name of ['previewShiftReportV8', 'openSavedReportV8', 'savedReport11']) {
+    const f = window[name]; if (typeof f !== 'function') continue;
+    window[name] = function () { MGSync.rehydrate(); return f.apply(this, arguments); };
+  }
+  for (const name of ['backup', 'fullBackup', 'backupPayload11']) {
+    const f = window[name]; if (typeof f !== 'function') continue;
+    window[name] = function () { const a = arguments, self = this; return MGSync.withFull(() => f.apply(self, a)); };
+  }
+
+  // ---------- a 1.5 MB logo was copied into every save and report; keep a 320px copy instead ----------
+  async function shrinkLogo() {
+    const old = db.settings.systemImage;
+    if (!isAdmin || typeof old !== 'string' || old.length < 400000) return;
+    const img = new Image(); img.src = old; await img.decode();
+    const s = Math.min(1, 320 / Math.max(img.width, img.height));
+    const c = document.createElement('canvas'); c.width = Math.round(img.width * s); c.height = Math.round(img.height * s);
+    const x = c.getContext('2d'); x.imageSmoothingQuality = 'high'; x.drawImage(img, 0, 0, c.width, c.height);
+    const small = c.toDataURL('image/png');
+    if (small.length >= old.length) return;
+    db.settings.systemImage = small;
+    for (const [k, v] of Object.entries(db.imagePool37 || {})) if (v === old) db.imagePool37[k] = small;
+    persist('تصغير صورة الشعار لتسريع البرنامج');
+  }
+  setTimeout(() => shrinkLogo().catch(e => console.warn('[MG] logo', e)), 2500);
 
   // ---------- send a shift to its driver on WhatsApp (image + text) ----------
   function shiftReport(id) {
@@ -347,7 +381,13 @@
   const renderBase = render;
   render = function () {
     if (!allowed(page)) page = firstPage();
+    MGSync.rehydrate();
+    document.body.classList.remove('mg-menu'); // a page was picked: close the phone menu
     const result = renderBase.apply(this, arguments);
+    try { // phone bottom bar: "المزيد" opens the full menu
+      const more = [...document.querySelectorAll('#mobileNav11 button')].find(b => /المزيد|الإعدادات/.test(b.textContent));
+      if (more) { more.onclick = e => { e.preventDefault(); document.body.classList.toggle('mg-menu'); }; }
+    } catch {}
     try {
       if (isAdmin && !document.querySelector('#nav [data-cloud-users]')) {
         const b = document.createElement('button');
@@ -359,6 +399,7 @@
       if (!acc) { acc = document.createElement('div'); acc.id = 'cloudBar'; document.querySelector('main').prepend(acc); }
       acc.innerHTML = `<span>👤 ${h(me.name || me.email)} · <b>${h(ROLE[me.role] || me.role)}</b></span>
         <span><select aria-label="الثيم" onchange="cloudTheme(this.value)">${Object.entries(THEMES).map(([k, v]) => `<option value="${k}" ${document.documentElement.dataset.mgTheme === k ? 'selected' : ''}>${v}</option>`).join('')}</select>
+        <button id="mgMenuBtn" class="secondary" onclick="document.body.classList.toggle('mg-menu')">☰ القائمة</button>
         <button class="secondary" onclick="changePassword()">كلمة المرور</button> <button class="secondary" onclick="MGCloud.logout('تم تسجيل الخروج')">خروج</button></span>`;
       const main = document.querySelector('main');
       if (!document.getElementById('creditLine')) main.insertAdjacentHTML('beforeend', `<div id="creditLine">${CREDIT}</div>`);

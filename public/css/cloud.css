@@ -57,3 +57,27 @@ html[data-mg-theme=luxury] .card .value,html[data-mg-theme=luxury] h1{color:#d9b
   input,select,textarea{font-size:16px!important}
 }
 @media print{#syncBar,#cloudBar,#creditLine{display:none!important}}
+
+/* ---------- phone: menu becomes a drawer, content starts at the top ---------- */
+#mgMenuBtn{display:none}
+@media(max-width:760px){
+  body>aside{display:none!important}
+  body.mg-menu>aside{display:flex!important;position:fixed!important;inset:0 0 calc(64px + env(safe-area-inset-bottom)) 0!important;width:100%!important;max-height:none!important;
+    z-index:60!important;overflow:auto!important;padding:14px!important}
+  body.mg-menu{overflow:hidden}
+  #mgMenuBtn{display:inline-flex}
+  #cloudBar{padding:6px 8px;margin-bottom:10px;gap:6px}
+  #cloudBar span:first-child{flex-basis:auto!important;font-size:12px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:45vw}
+  #cloudBar select{display:none}
+  #cloudBar button{padding:6px 9px!important;min-height:36px!important;font-size:12px!important}
+  main>header{padding:8px 4px!important;margin-bottom:10px!important}
+  main>header h1{font-size:1.1rem!important;margin:0!important}
+  main>header .muted,#subtitle{display:none}
+  header .quick{flex-wrap:nowrap!important;overflow-x:auto;max-width:100%!important;-webkit-overflow-scrolling:touch;scrollbar-width:none}
+  header .quick button{flex-shrink:0;min-height:34px!important;padding:6px 10px!important}
+  #syncBar{padding:5px 10px;font-size:12px}
+  #syncBar button{padding:4px 9px}
+  .panel{box-shadow:none!important;animation:none!important}
+  #app,#app *{animation:none!important}
+  button:hover{transform:none!important}
+}
